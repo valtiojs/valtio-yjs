@@ -89,6 +89,6 @@
     "yjs": "^13.6.28"
   },
   "peerDependencies": {
-    "valtio": ">=2.3.0"
+    "valtio": "^2.3.0"
   }
 }
