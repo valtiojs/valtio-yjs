@@ -76,7 +76,7 @@ unbind();
 
 If both sides have data when you bind them:
 
-- **Object:** the values of the `Y.Map` replace those of the object, and the other keys of the object are added to the `Y.Map`. A nested object that both have is replaced as a whole, but it keeps its class, its getters, and the values that Yjs can't store. The objects in a nested array don't.
+- **Object:** the values of the `Y.Map` replace those of the object, and the other keys of the object are added to the `Y.Map`. A nested object that both have is replaced as a whole, but it keeps its class, its getters, and values such as functions. The objects in a nested array don't.
 - **Array:** the items of the `Y.Array` come first, then those of the array. If the array starts with items that the `Y.Array` has in the same order, those aren't added again.
 
 If a document comes from a server or another client, call `bind` after the first sync. With an earlier `bind`, each client creates the nested objects and arrays of its first state in Yjs, and those of one client replace the others, even if they are empty. To bind earlier, bind each of them to a shared type of its own instead, such as `bind(state.messages, ydoc.getArray('messages'))`.
@@ -100,12 +100,12 @@ In a callback of `subscribe` or in an `effect` of valtio-reactive, write to the 
 ### Values
 
 - Objects become a `Y.Map` and arrays a `Y.Array`. Strings, numbers, booleans, `null` and `Uint8Array` are stored as they are. To change a `Uint8Array`, replace it, since a write to its bytes isn't seen.
-- The getters of an object aren't synced. Each client computes its own, with the getters of its own state. If Yjs has a new object for a key, the one in the state is replaced, and the new one gets its class and getters. An object that is new in the state has none, such as one that another client added, or an array item that an undo brings back.
-- Values that Yjs can't store, such as functions, `ref` objects, a `Date`, a `proxyMap` or a `proxySet`, aren't synced either, which warns in development. The same goes for an object inside itself. Other clients see `null` in place of such an array item, and no key in an object. A new object from Yjs also gets these values from the one it replaces.
-- `undefined` and a `bigint` are synced in an object. In an array, other clients see `null`.
+- The getters of an object aren't synced. Each client computes its own, with the getters of its own state. An object that Yjs adds to the state later is a plain one without them, such as one that another client assigned to a key, or one that an undo brings back. So have getters only in objects that aren't replaced.
+- Values that Yjs can't store, such as functions, `ref` objects, a `Date`, a `proxyMap` or a `proxySet`, aren't synced either, which warns in development. The same goes for an object inside itself. Other clients see `null` in place of such an array item, and no key in an object.
+- `undefined` and a `bigint` of up to 64 bits are synced in an object. In an array, other clients see `null`.
 - A `Y.Text` in the `Y.Map` or `Y.Array` is a string in the state. Edit it with Yjs, since writing the string in the state replaces the `Y.Text`. The same goes for moving an array item that has one.
 - A plain object or array that other code stored in Yjs becomes a `Y.Map` or a `Y.Array` when you edit it in the state. Don't have it in the state twice, since `bind` can't separate it as described below.
-- A subdocument (a `Y.Doc` in the `Y.Map` or `Y.Array`) is `null` in the state.
+- A subdocument (a `Y.Doc` in the `Y.Map` or `Y.Array`) is `null` in the state, so `bind` can't tell several apart. If an array has one, edit the array with Yjs, not in the state.
 - Don't freeze the objects of the state. A change from Yjs is written to them, so it throws.
 
 ### Edits at the same time
@@ -115,7 +115,7 @@ In a callback of `subscribe` or in an `effect` of valtio-reactive, write to the 
 - **Change an array in place**, such as with `push` and `splice`. An assignment such as `state.arr = state.arr.filter(fn)` replaces the whole array, so what others change in it at the same time is lost. The same goes for replacing an object instead of changing its keys.
 - **Replacing an array item** deletes it and inserts another, so if two clients replace the same item, both new ones stay.
 - **Moving an item** also deletes it and inserts it again, since Yjs has no move. What another client changes in the item at the same time is lost, and if two clients move it, it is there twice.
-- **When several items change places**, such as two that are swapped, `bind` can't tell which one you moved, so either of them can be the one that is inserted again. Among equal strings or numbers in an array, it can't tell which one changed either, so if another client edits a value next to it, the result can differ from the edits.
+- **When several items change places**, such as two that are swapped, `bind` can't tell which one you moved, so either of them can be the one that is inserted again. Among equal strings or numbers in an array, it can't tell which one changed either, so if another client edits a value next to it, the result can differ from the edits. If they are `Y.Text`s, another one can be deleted.
 - **An object that is in the state twice** is two objects in Yjs. If one of them changes in Yjs, such as by another client, the state gets two objects too. To refer to an object, keep its id instead.
 
 A change in an array or an object takes time in proportion to the number of its items or keys: about 20 ms for an edit in 10,000 objects, and about 50 ms for an insert at the start of an array.

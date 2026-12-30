@@ -16,7 +16,7 @@
 - An array item that is `null`, or that Yjs can't store, is `null` in the `Y.Array`, instead of missing
 - A value that Yjs can't store no longer keeps the object around it from being synced, and a key that gets one is deleted from the `Y.Map`
 - A key assigned `undefined` is always in the `Y.Map`
-- An object that is replaced by one from Yjs gives it its class, its getters, and the values that Yjs can't store
+- A nested object that both sides have when you bind them keeps its class, its getters, and values such as functions
 - An object that is in the state twice becomes two objects when one of them changes in Yjs
 - A subdocument is `null` in the state
 - An edit takes time in proportion to the number of items or keys that the array or object has

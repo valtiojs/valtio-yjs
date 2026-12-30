@@ -30,6 +30,9 @@ type Options = {
 // Stands for an item that another client deleted, so it equals no item.
 const deleted = Symbol();
 
+// The snapshot of the state that any `bind` synced last with each array.
+const syncedSnapshots = new WeakMap<Y.Array<unknown>, object>();
+
 const warnUnsupported = (value: unknown) => {
   if (process.env.NODE_ENV !== 'production') {
     console.warn(
@@ -118,7 +121,7 @@ export function bind<T>(
   const yRoot = y as YNode;
 
   const nodes = new WeakMap<object, AnyObject>();
-  const yNodes = new WeakMap<AnyObject, YNode[]>();
+  const yNodes = new WeakMap<AnyObject, Set<YNode>>();
   // What each array had in Yjs at the last sync, at the indices of the state.
   const syncedItems = new WeakMap<Y.Array<unknown>, unknown[]>();
   // The values of maps that the state has, and whether they were deleted.
@@ -135,10 +138,15 @@ export function bind<T>(
     }
     if (nodes.get(yv) !== value) {
       nodes.set(yv, value);
-      yNodes.set(value, [
-        ...(yNodes.get(value) ?? []).filter((other) => !other._item?.deleted),
-        yv,
-      ]);
+      const copies = yNodes.get(value) ?? new Set();
+      yNodes.set(value, copies.add(yv));
+      // An object that moves leaves a deleted one behind each time.
+      for (const other of copies) {
+        if (!other._item?.deleted) {
+          break;
+        }
+        copies.delete(other);
+      }
     }
     if (yv instanceof Y.Map) {
       yv._map.forEach((item) => syncedEntries.set(item, item.deleted));
@@ -160,12 +168,16 @@ export function bind<T>(
   // An object that is in the state twice has a copy for each place in Yjs.
   const hasOtherCopy = (yNode: YNode) => {
     const node = nodes.get(yNode)!;
-    return yNodes
-      .get(node)!
-      .some(
-        (other) =>
-          other !== yNode && nodes.get(other) === node && !other._item?.deleted,
-      );
+    for (const other of yNodes.get(node)!) {
+      if (
+        other !== yNode &&
+        nodes.get(other) === node &&
+        !other._item?.deleted
+      ) {
+        return true;
+      }
+    }
+    return false;
   };
 
   const getAncestors = (yNode: YNode): AnyObject[] => [
@@ -239,21 +251,21 @@ export function bind<T>(
     next: unknown[],
   ) => {
     const ancestors = getAncestors(yArray);
+    // Another `bind` of the same state can have sent the changes already.
+    if (
+      syncedSnapshots.get(yArray) === next &&
+      isEqual(node, toPlain(yArray), ancestors)
+    ) {
+      link(yArray, node);
+      return;
+    }
+    syncedSnapshots.set(yArray, next);
     const yItems = yArray.toArray();
     const matchedYItems = matchItems(syncedItems.get(yArray)!, yItems);
     const matchedItems = matchItems(
       Array.from(base, toItemKey),
       Array.from(next, toItemKey),
     );
-    // Another `bind` of the same state can have sent the changes already.
-    if (
-      (matchedYItems.length < Math.max(base.length, yItems.length) ||
-        matchedItems.length < Math.min(base.length, next.length)) &&
-      isEqual(node, toPlain(yArray), ancestors)
-    ) {
-      link(yArray, node);
-      return;
-    }
     const yIndices = new Map(matchedYItems);
     // Has no index for an item that another client deleted.
     const nextYIndices: (number | undefined)[] = [];
@@ -328,8 +340,12 @@ export function bind<T>(
     const ancestors = getAncestors(yParent);
     const value = node[key];
     const plain = toPlain(yv);
-    if (!hasOwn(node, key) || !isEqual(value, plain, ancestors)) {
-      node[key] = keepUnsynced(plain, value, ancestors);
+    const canKeep = hasOwn(node, key) && isSupported(value, ancestors);
+    if (!canKeep || !isEqual(value, plain, ancestors)) {
+      node[key] =
+        canKeep && isLinked(yv, value)
+          ? keepUnsynced(plain, value, ancestors)
+          : plain;
     }
     link(yv, node[key]);
   };
@@ -400,12 +416,12 @@ export function bind<T>(
 
   const sendAll = (keys = new Map<YNode, string[]>()) => {
     incomingKeys = keys;
-    const base = synced;
-    synced = snapshot(root) as AnyObject;
-    if (synced !== base) {
+    if (snapshot(root) !== synced) {
       doc.transact((transaction) => {
         // A `beforeTransaction` listener can have written in it already.
         ownTransaction = transaction.changed.size ? undefined : transaction;
+        const base = synced;
+        synced = snapshot(root) as AnyObject;
         send(yRoot, root, base);
       }, options.transactionOrigin);
     }
@@ -453,6 +469,14 @@ export function bind<T>(
         }
       }
       synced = snapshot(root) as AnyObject;
+      for (const { target } of changes) {
+        for (let yNode = target; yNode; yNode = yNode.parent) {
+          const node = nodes.get(yNode);
+          if (yNode instanceof Y.Array && node) {
+            syncedSnapshots.set(yNode, snapshot(node));
+          }
+        }
+      }
     });
   };
 
@@ -478,7 +502,7 @@ export function bind<T>(
           : plain;
       });
       [...merged, ...rest].forEach((item, i) => {
-        if (!Object.is(items[i], item)) {
+        if (i >= items.length || !Object.is(items[i], item)) {
           items[i] = item;
         }
       });

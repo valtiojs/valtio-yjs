@@ -212,8 +212,22 @@ describe('getters', () => {
     expect(y.toJSON()).toEqual({
       user: { first: 'b', full: 'old', address: { city: 'c' } },
     });
-    y.set('user', new Y.Map([['first', 'c']]));
-    expect(p.user.full).toBe('c!');
+  });
+
+  it('are not given to an object that replaces another one later', () => {
+    class Circle {
+      r = 1;
+      get size(): number {
+        return this.r * 2;
+      }
+    }
+    const { p, y } = setup({
+      shape: new Circle(),
+      dialog: { title: 'a', close: () => {} },
+    });
+    y.set('shape', new Y.Map([['size', 5]]));
+    y.set('dialog', new Y.Map([['title', 'b']]));
+    expect(p).toStrictEqual({ shape: { size: 5 }, dialog: { title: 'b' } });
   });
 
   it('stay in a class instance that the document has too', () => {
@@ -375,6 +389,18 @@ describe('values that Yjs cannot store', () => {
     expect(p.user.socket).toBe(socket);
     expect(p.user.map.get('k')).toBe(1);
     expect(y.toJSON()).toEqual({ user: { name: 'a' } });
+  });
+
+  it('make place for the object of another client', async () => {
+    const p = proxy<State>({ n: 1 });
+    p.self = p;
+    const y = new Y.Doc().getMap<any>('map');
+    bind(p, y);
+    y.set('self', new Y.Map([['n', 1]]));
+    p.n = 2;
+    await Promise.resolve();
+    expect(p).toEqual({ n: 2, self: { n: 1 } });
+    expect(y.toJSON()).toEqual(p);
   });
 
   it('are objects that contain themselves', async () => {

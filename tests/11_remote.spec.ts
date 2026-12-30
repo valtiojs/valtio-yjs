@@ -69,6 +69,15 @@ describe('an update from another client', () => {
     expect(y2.toJSON()).toEqual(expected);
   });
 
+  it('keeps an equal item that was added but not sent yet', async () => {
+    const { p1, y1 } = setup({ items: ['a'] });
+    p1.items.push('b');
+    y1.get('items').push(['b']);
+    await flush();
+    expect(p1).toEqual({ items: ['a', 'b', 'b'] });
+    expect(y1.toJSON()).toEqual(p1);
+  });
+
   it('keeps an item that was moved but not sent yet', async () => {
     const { p1, y1, y2, pull } = setup({ items: [{ id: 'a', list: [1] }, 0] });
     y2.get('items').get(0).get('list').push([2]);
@@ -332,6 +341,18 @@ describe('bind', () => {
     expect(y.toJSON()).toEqual(p);
   });
 
+  it('sends once what a beforeTransaction listener writes to the state', async () => {
+    const doc = new Y.Doc();
+    const y = doc.getArray<string>('arr');
+    const p = proxy(['a']);
+    bind(p, y);
+    doc.once('beforeTransaction', () => p.push('c'));
+    p.push('b');
+    await flush();
+    expect(p).toEqual(['a', 'b', 'c']);
+    expect(y.toJSON()).toEqual(p);
+  });
+
   it('adds nothing when an array is bound again', () => {
     const y = new Y.Doc().getArray<any>('arr');
     const p = proxy<any>([1, undefined, new Uint8Array([1]), { id: 1 }]);
@@ -345,6 +366,15 @@ describe('bind', () => {
     bind(p, y)();
     warn.mockRestore();
     expect(y).toHaveLength(5);
+  });
+
+  it('adds the undefined items at the end of an array', () => {
+    const y = new Y.Doc().getArray<any>('arr');
+    y.push([1]);
+    const p = proxy<any>([undefined]);
+    bind(p, y);
+    expect(p).toEqual([1, undefined]);
+    expect(y.toJSON()).toEqual([1, null]);
   });
 
   it('puts the items of the Y.Array first', () => {
