@@ -55,54 +55,54 @@ describe('several edits of an array in one tick', () => {
     edit(p);
     await flush();
     expect(y.toJSON()).toEqual(p);
-    return { p, y, yItems };
+    return { result: p, y, yItems };
   };
 
   it('edits an item and inserts before it', async () => {
-    const { p, y, yItems } = await run((p) => {
+    const { result, y, yItems } = await run((p) => {
       p[0]!.n = 1;
       p.unshift({ id: 'x', n: 0 });
     });
-    expect(format(p)).toBe('x a1 b c d');
+    expect(format(result)).toBe('x a1 b c d');
     expect(y.toArray().slice(1)).toEqual(yItems);
   });
 
   it('inserts in two places', async () => {
-    const { p, y, yItems } = await run((p) => {
+    const { result, y, yItems } = await run((p) => {
       p.splice(1, 0, { id: 'x', n: 0 });
       p.splice(3, 0, { id: 'y', n: 0 });
     });
-    expect(format(p)).toBe('a x b y c d');
+    expect(format(result)).toBe('a x b y c d');
     expect(y.toArray().filter((yv) => yItems.includes(yv))).toEqual(yItems);
   });
 
   it('moves an item and edits it', async () => {
-    const { p, y, yItems } = await run((p) => {
+    const { result, y, yItems } = await run((p) => {
       p.push(...p.splice(0, 1));
       p[3]!.n = 1;
     });
-    expect(format(p)).toBe('b c d a1');
+    expect(format(result)).toBe('b c d a1');
     expect(y.toArray().slice(0, 3)).toEqual(yItems.slice(1));
   });
 
   it('sorts and reverses', async () => {
-    const { p } = await run((p) => {
+    const { result } = await run((p) => {
       p.reverse();
       p[0]!.n = 1;
       p.sort((a, b) => b.n - a.n || (a.id < b.id ? -1 : 1));
     });
-    expect(format(p)).toBe('d1 a b c');
+    expect(format(result)).toBe('d1 a b c');
   });
 
   it('keeps following a moved item', async () => {
-    const { p, y } = await run((p) => {
+    const { result, y } = await run((p) => {
       p.unshift(p.pop()!);
     });
-    p[0]!.n = 1;
+    result[0]!.n = 1;
     await flush();
     expect(y.toJSON()[0]).toEqual({ id: 'd', n: 1 });
     (y.get(0) as unknown as Y.Map<number>).set('n', 2);
-    expect(p[0]!.n).toBe(2);
+    expect(result[0]!.n).toBe(2);
   });
 
   it('is one transaction', async () => {
@@ -122,49 +122,49 @@ describe('several edits of an array in one tick', () => {
 
 describe('edits of an array by two clients', () => {
   it('insert and edit', async () => {
-    const p = await editBoth(
+    const result = await editBoth(
       createItems('abcd'),
       (p) => p.unshift({ id: 'x', n: 0 }),
       (p) => {
         p[2]!.n = 5;
       },
     );
-    expect(format(p)).toBe('x a b c5 d');
+    expect(format(result)).toBe('x a b c5 d');
   });
 
   it('delete and edit', async () => {
-    const p = await editBoth(
+    const result = await editBoth(
       createItems('abcd'),
       (p) => p.splice(0, 1),
       (p) => {
         p[2]!.n = 5;
       },
     );
-    expect(format(p)).toBe('b c5 d');
+    expect(format(result)).toBe('b c5 d');
   });
 
   it('move and edit another item', async () => {
-    const p = await editBoth(
+    const result = await editBoth(
       createItems('abcd'),
       (p) => p.splice(2, 0, ...p.splice(0, 1)),
       (p) => {
         p[1]!.n = 5;
       },
     );
-    expect(format(p)).toBe('b5 c a d');
+    expect(format(result)).toBe('b5 c a d');
   });
 
   it('insert in two places', async () => {
-    const p = await editBoth(
+    const result = await editBoth(
       ['a', 'b', 'c', 'd'],
       (p) => p.splice(1, 0, 'x'),
       (p) => p.splice(3, 0, 'y'),
     );
-    expect(p).toEqual(['a', 'x', 'b', 'c', 'y', 'd']);
+    expect(result).toEqual(['a', 'x', 'b', 'c', 'y', 'd']);
   });
 
   it('replace two of several equal values', async () => {
-    const p = await editBoth(
+    const result = await editBoth(
       [0, 0, 0, 0, 0],
       (p) => {
         p[1] = 1;
@@ -173,7 +173,23 @@ describe('edits of an array by two clients', () => {
         p[3] = 1;
       },
     );
-    expect(p).toEqual([0, 1, 0, 1, 0]);
+    expect(result).toEqual([0, 1, 0, 1, 0]);
+  });
+
+  it('replace some of many equal values', async () => {
+    const result = await editBoth(
+      Array<number>(2000).fill(0),
+      (p) => {
+        p[0] = 1;
+        p[1999] = 1;
+      },
+      (p) => {
+        p[1] = 2;
+        p[1998] = 2;
+      },
+    );
+    expect(result).toHaveLength(2000);
+    expect(result.filter((n) => n === 0)).toHaveLength(1996);
   });
 });
 
@@ -189,6 +205,13 @@ describe('matchItems', () => {
     expect(match('abcd', 'xabycd')).toBe('abcd');
     expect(match('abcd', 'bcda')).toBe('bcd');
     expect(match('abcabba', 'cbabac')).toHaveLength(4);
+  });
+
+  it('pairs up long arrays in parts', () => {
+    const a = Array.from({ length: 3000 }, (_, i) => i);
+    const b = a.flatMap((i) => (i % 3 ? [i] : [-i - 1, i]));
+    expect(matchItems(a, b)).toHaveLength(3000);
+    expect(matchItems(a, [...a].reverse())).toHaveLength(1);
   });
 
   it('gives increasing pairs of equal items', () => {

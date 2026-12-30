@@ -1,121 +1,89 @@
 type Pair = [a: number, b: number];
 
-const same = (x: unknown, y: unknown) => x === y || (x !== x && y !== y);
+// More edits than this are matched in parts, which bounds the time and memory.
+const MAX_EDITS = 500;
 
-// The longest run of pairs whose `b` grows too, for pairs sorted by `a`.
-const longestIncreasing = (pairs: Pair[]): Pair[] => {
-  const tails: number[] = [];
-  const prev: number[] = [];
-  pairs.forEach(([, b], i) => {
-    let lo = 0;
-    let hi = tails.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (pairs[tails[mid]!]![1] < b) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
-    prev[i] = lo ? tails[lo - 1]! : -1;
-    tails[lo] = i;
-  });
-  const result: Pair[] = [];
-  for (let i = tails.length ? tails[tails.length - 1]! : -1; i >= 0; ) {
-    result.push(pairs[i]!);
-    i = prev[i]!;
-  }
-  return result.reverse();
-};
-
-// The items that are in both lists exactly once.
-const findUniquePairs = (
-  a: unknown[],
-  b: unknown[],
-  [a0, a1, b0, b1]: [number, number, number, number],
-): Pair[] => {
-  const seen = new Map<unknown, { a: number; b: number }>();
-  for (let i = a0; i < a1; i++) {
-    const entry = seen.get(a[i]);
-    seen.set(a[i], { a: entry ? -1 : i, b: -1 });
-  }
-  for (let j = b0; j < b1; j++) {
-    const entry = seen.get(b[j]);
-    if (entry) {
-      entry.b = entry.b === -1 ? j : -2;
-    }
-  }
-  const pairs: Pair[] = [];
-  seen.forEach((entry) => {
-    if (entry.a >= 0 && entry.b >= 0) {
-      pairs.push([entry.a, entry.b]);
-    }
-  });
-  return pairs.sort((x, y) => x[0] - y[0]);
-};
-
-const longestCommon = (
-  a: unknown[],
-  b: unknown[],
-  [a0, a1, b0, b1]: [number, number, number, number],
-): Pair[] => {
-  const n = a1 - a0;
-  const m = b1 - b0;
-  const width = m + 1;
-  const table = new Uint32Array((n + 1) * width);
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      table[i * width + j] = same(a[a0 + i], b[b0 + j])
-        ? table[(i + 1) * width + j + 1]! + 1
-        : Math.max(table[(i + 1) * width + j]!, table[i * width + j + 1]!);
-    }
-  }
-  const pairs: Pair[] = [];
-  for (let i = 0, j = 0; i < n && j < m; ) {
-    if (same(a[a0 + i], b[b0 + j])) {
-      pairs.push([a0 + i++, b0 + j++]);
-    } else if (table[(i + 1) * width + j]! >= table[i * width + j + 1]!) {
-      i++;
-    } else {
-      j++;
-    }
-  }
-  return pairs;
-};
-
-// Pairs up the items that `a` and `b` have in the same order.
-export const matchItems = (a: unknown[], b: unknown[]): Pair[] => {
-  const result: Pair[] = [];
-  const visit = (a0: number, a1: number, b0: number, b1: number) => {
-    while (a0 < a1 && b0 < b1 && same(a[a0], b[b0])) {
-      result.push([a0++, b0++]);
-    }
-    const tail: Pair[] = [];
-    while (a0 < a1 && b0 < b1 && same(a[a1 - 1], b[b1 - 1])) {
-      tail.push([--a1, --b1]);
-    }
-    if (a0 < a1 && b0 < b1) {
-      const anchors = longestIncreasing(
-        findUniquePairs(a, b, [a0, a1, b0, b1]),
-      );
-      if (anchors.length) {
-        let i = a0;
-        let j = b0;
-        anchors.forEach(([ai, bi]) => {
-          visit(i, ai, j, bi);
-          result.push([ai, bi]);
-          i = ai + 1;
-          j = bi + 1;
-        });
-        visit(i, a1, j, b1);
-      } else if ((a1 - a0) * (b1 - b0) <= 1_000_000) {
-        result.push(...longestCommon(a, b, [a0, a1, b0, b1]));
-      }
-    }
-    while (tail.length) {
-      result.push(tail.pop()!);
-    }
+// Follows Myers' "An O(ND) Difference Algorithm" from `a[a0]` and `b[b0]`.
+const matchPart = (a: unknown[], b: unknown[], a0: number, b0: number) => {
+  const aLength = a.length - a0;
+  const bLength = b.length - b0;
+  // `rows[edits][deletes]` is how many items of `a` these edits get through.
+  const rows: number[][] = [];
+  const isInsert = (edits: number, deletes: number) => {
+    const row = rows[edits - 1]!;
+    return (
+      deletes === 0 || (deletes < edits && row[deletes - 1]! < row[deletes]!)
+    );
   };
-  visit(0, a.length, 0, b.length);
-  return result;
+  const getStart = (edits: number, deletes: number) => {
+    if (edits === 0) {
+      return 0;
+    }
+    return isInsert(edits, deletes)
+      ? rows[edits - 1]![deletes]!
+      : rows[edits - 1]![deletes - 1]! + 1;
+  };
+  let end = { edits: 0, deletes: 0, i: 0, j: 0 };
+  for (let edits = 0; edits <= MAX_EDITS; ++edits) {
+    const row: number[] = [];
+    for (let deletes = 0; deletes <= edits; ++deletes) {
+      let i = getStart(edits, deletes);
+      let j = i + edits - 2 * deletes;
+      while (i < aLength && j < bLength && Object.is(a[a0 + i], b[b0 + j])) {
+        ++i;
+        ++j;
+      }
+      row.push(i);
+      if (i <= aLength && j <= bLength && i + j > end.i + end.j) {
+        end = { edits, deletes, i, j };
+      }
+    }
+    rows.push(row);
+    if (end.i === aLength && end.j === bLength) {
+      break;
+    }
+  }
+  const pairs: Pair[] = [];
+  let { edits, deletes, i } = end;
+  for (;;) {
+    const start = getStart(edits, deletes);
+    while (i > start) {
+      --i;
+      pairs.push([a0 + i, b0 + i + edits - 2 * deletes]);
+    }
+    if (edits === 0) {
+      break;
+    }
+    if (!isInsert(edits, deletes)) {
+      --deletes;
+    }
+    --edits;
+    i = rows[edits]![deletes]!;
+  }
+  return { pairs: pairs.reverse(), aEnd: a0 + end.i, bEnd: b0 + end.j };
+};
+
+export const matchItems = (a: unknown[], b: unknown[]): Pair[] => {
+  const unmoved: Pair[] = [];
+  if (a.length === b.length) {
+    a.forEach((item, i) => {
+      if (Object.is(item, b[i])) {
+        unmoved.push([i, i]);
+      }
+    });
+    if (unmoved.length === a.length) {
+      return unmoved;
+    }
+  }
+  let result: Pair[] = [];
+  let aStart = 0;
+  let bStart = 0;
+  while (aStart < a.length && bStart < b.length) {
+    const { pairs, aEnd, bEnd } = matchPart(a, b, aStart, bStart);
+    result = result.concat(pairs);
+    aStart = aEnd;
+    bStart = bEnd;
+  }
+  // Among repeated items, the likely edit is one that moves none.
+  return unmoved.length >= result.length ? unmoved : result;
 };

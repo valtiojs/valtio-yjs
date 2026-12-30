@@ -9,19 +9,18 @@ import * as Y from 'yjs';
 export type AnyObject = Record<string, unknown>;
 export type YNode = Y.Map<unknown> | Y.Array<unknown>;
 
-export const isObject = (x: unknown): x is object =>
+const isObject = (x: unknown): x is object =>
   typeof x === 'object' && x !== null;
 
 export const isYNode = (x: unknown): x is YNode =>
   x instanceof Y.Map || x instanceof Y.Array;
 
-// Whether the key is there and isn't a getter.
 export const hasValue = (obj: object, key: string): boolean => {
   const desc = Reflect.getOwnPropertyDescriptor(obj, key);
   return !!desc && 'value' in desc;
 };
 
-// Whether it is an object or an array, in a proxy or a snapshot, to sync deeply.
+// An object or an array in a proxy or a snapshot, whose contents are synced.
 export const isNode = (x: unknown): x is AnyObject =>
   isObject(x) &&
   (isProxyObject(x) || hasValue(x, snapshotBrand as never)) &&
@@ -33,27 +32,33 @@ export const isNode = (x: unknown): x is AnyObject =>
 export const isSupported = (x: unknown): boolean =>
   isObject(x)
     ? x instanceof Uint8Array || isNode(x)
-    : // Yjs takes a bigint in a `Y.Map` only.
-      typeof x !== 'function' && typeof x !== 'symbol' && typeof x !== 'bigint';
+    : typeof x !== 'function' && typeof x !== 'symbol';
 
-// `null` stands for what a `Y.Array` can't store, which includes `undefined`.
+// A `Y.Map` can store a bigint, but a `Y.Array` can't.
+export const isSupportedItem = (x: unknown): boolean =>
+  isSupported(x) && typeof x !== 'bigint';
+
 export const toItem = (x: unknown): unknown =>
-  isSupported(x) ? (x ?? null) : null;
+  isSupportedItem(x) ? (x ?? null) : null;
 
-// It is the same for a proxy and its snapshots.
+// A proxy and its snapshots have the same key.
 export const toItemKey = (x: unknown): unknown =>
   isNode(x) ? getObjectId(x) : toItem(x);
 
-// It copies plain objects too, so that the state doesn't share them with Yjs.
+const toPlainObject = (entries: Iterable<[string, unknown]>): AnyObject => {
+  const result: AnyObject = {};
+  for (const [key, value] of entries) {
+    if (key !== '__proto__') {
+      result[key] = toPlain(value);
+    }
+  }
+  return result;
+};
+
+// Copies all objects, since Yjs returns those that it stores.
 export const toPlain = (yv: unknown): unknown => {
   if (yv instanceof Y.Map) {
-    const result: AnyObject = {};
-    yv.forEach((child, key) => {
-      if (key !== '__proto__') {
-        result[key] = toPlain(child);
-      }
-    });
-    return result;
+    return toPlainObject(yv.entries());
   }
   if (yv instanceof Y.Array) {
     return yv.toArray().map(toPlain);
@@ -61,23 +66,26 @@ export const toPlain = (yv: unknown): unknown => {
   if (yv instanceof Y.AbstractType) {
     return yv.toJSON();
   }
+  if (yv instanceof Uint8Array) {
+    return new Uint8Array(yv);
+  }
   if (Array.isArray(yv)) {
     return yv.map(toPlain);
   }
-  if (isObject(yv) && Object.getPrototypeOf(yv) === Object.prototype) {
-    const result: AnyObject = {};
-    Object.entries(yv).forEach(([key, child]) => {
-      if (key !== '__proto__') {
-        result[key] = toPlain(child);
-      }
-    });
-    return result;
-  }
-  return yv;
+  return isObject(yv) && Object.getPrototypeOf(yv) === Object.prototype
+    ? toPlainObject(Object.entries(yv))
+    : yv;
 };
 
-// Compares a value of the state with a result of `toPlain`.
+// `plain` is a result of `toPlain`.
 export const isEqual = (x: unknown, plain: unknown): boolean => {
+  if (x instanceof Uint8Array) {
+    return (
+      plain instanceof Uint8Array &&
+      x.length === plain.length &&
+      x.every((byte, i) => byte === plain[i])
+    );
+  }
   if (!isNode(x)) {
     return Object.is(x, plain);
   }
