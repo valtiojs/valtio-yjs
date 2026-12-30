@@ -18,10 +18,10 @@ const isPlainObject = (x: unknown): x is AnyObject =>
 export const isYNode = (x: unknown): x is YNode =>
   x instanceof Y.Map || x instanceof Y.Array;
 
-export const hasOwn = (obj: object, key: string | number): boolean =>
+export const hasOwn = (obj: object, key: PropertyKey) =>
   Object.prototype.hasOwnProperty.call(obj, key);
 
-export const hasValue = (obj: object, key: PropertyKey): boolean => {
+export const hasValue = (obj: object, key: PropertyKey) => {
   const desc = Reflect.getOwnPropertyDescriptor(obj, key);
   return !!desc && 'value' in desc;
 };
@@ -33,28 +33,24 @@ export const isNode = (x: unknown): x is AnyObject =>
   !isRef(x) &&
   // `proxyMap` and `proxySet` keep their data in a closure.
   (Array.isArray(x) || !(Symbol.iterator in x)) &&
-  !(x instanceof Y.AbstractType);
+  !(x instanceof Y.AbstractType) &&
+  !(x instanceof Y.Doc);
 
 // An object that is one of its own `ancestors` can't be stored.
-export const isSupported = (
-  x: unknown,
-  ancestors: readonly unknown[] = [],
-): boolean =>
+export const isSupported = (x: unknown, ancestors: readonly unknown[] = []) =>
   isObject(x)
     ? x instanceof Uint8Array || (isNode(x) && !ancestors.includes(x))
     : typeof x !== 'function' && typeof x !== 'symbol';
 
 // A `Y.Map` can store a bigint, but a `Y.Array` can't.
-export const isSupportedItem = (
-  x: unknown,
-  ancestors?: readonly unknown[],
-): boolean => isSupported(x, ancestors) && typeof x !== 'bigint';
+export const isSupportedItem = (x: unknown, ancestors?: readonly unknown[]) =>
+  isSupported(x, ancestors) && typeof x !== 'bigint';
 
-export const toItem = (x: unknown, ancestors?: readonly unknown[]): unknown =>
+export const toItem = (x: unknown, ancestors?: readonly unknown[]) =>
   isSupportedItem(x, ancestors) ? (x ?? null) : null;
 
 // A proxy and its snapshots have the same key.
-export const toItemKey = (x: unknown): unknown =>
+export const toItemKey = (x: unknown) =>
   isNode(x) ? getObjectId(x) : toItem(x);
 
 const toPlainObject = (entries: Iterable<[string, unknown]>): AnyObject => {
@@ -78,6 +74,10 @@ export const toPlain = (yv: unknown): unknown => {
   if (yv instanceof Y.AbstractType) {
     return yv.toJSON();
   }
+  // Its contents are a document of their own.
+  if (yv instanceof Y.Doc) {
+    return null;
+  }
   if (yv instanceof Uint8Array) {
     return new Uint8Array(yv);
   }
@@ -87,8 +87,14 @@ export const toPlain = (yv: unknown): unknown => {
   return isPlainObject(yv) ? toPlainObject(Object.entries(yv)) : yv;
 };
 
-const isGetter = (obj: object, key: string): boolean =>
-  hasOwn(obj, key) && !hasValue(obj, key);
+// A class has its getters in its prototype.
+export const isGetter = (obj: object, key: string) => {
+  let owner: object | null = obj;
+  while (owner && !hasOwn(owner, key)) {
+    owner = Object.getPrototypeOf(owner);
+  }
+  return !!owner && !hasValue(owner, key);
+};
 
 // Whether `x` is stored in Yjs as `plain`, which is a result of `toPlain`.
 export const isEqual = (
@@ -134,17 +140,26 @@ export const isEqual = (
 
 // Gives `plain` the class and the getters of the object `x` that it replaces, and
 // the values of `x` that Yjs can't store.
-export const keepUnsynced = (plain: unknown, x: unknown): unknown => {
+export const keepUnsynced = (
+  plain: unknown,
+  x: unknown,
+  ancestors: readonly unknown[],
+): unknown => {
   if (!isPlainObject(plain) || !isNode(x) || Array.isArray(x)) {
     return plain;
+  }
+  for (const key of Object.keys(plain)) {
+    if (isGetter(x, key)) {
+      delete plain[key];
+    }
   }
   for (const key of Object.keys(x)) {
     if (isGetter(x, key)) {
       const desc = Reflect.getOwnPropertyDescriptor(x, key)!;
       Object.defineProperty(plain, key, desc);
     } else if (hasOwn(plain, key)) {
-      plain[key] = keepUnsynced(plain[key], x[key]);
-    } else if (!isSupported(x[key])) {
+      plain[key] = keepUnsynced(plain[key], x[key], ancestors);
+    } else if (!isSupported(x[key], ancestors)) {
       plain[key] = x[key];
     }
   }

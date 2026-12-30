@@ -2,7 +2,7 @@ type Pair = [a: number, b: number];
 
 const MAX_STEPS = 1_000_000;
 
-// `pairs` are sorted by `a`. Finds the most of them whose `b` grows too.
+// `pairs` are sorted by `a`.
 const findIncreasing = (pairs: Pair[]): Pair[] => {
   // `ends[n]` is the pair that a run of `n + 1` pairs can end with, the lowest `b`.
   const ends: number[] = [];
@@ -57,8 +57,8 @@ const findUnmoved = (a: unknown[], b: unknown[]): Pair[] => {
   return pairs;
 };
 
-// The O(NP) algorithm of Wu, Manber, Myers and Miller. `a` isn't longer than `b`.
-// Its steps grow with the number of edits. Returns undefined if there are too many.
+// The O(NP) algorithm of Wu, Manber, Myers and Miller, where `a` isn't longer than
+// `b`. Returns undefined if there are too many edits.
 const findLongestCommon = (a: unknown[], b: unknown[]): Pair[] | undefined => {
   type Run = {
     i: number;
@@ -113,8 +113,8 @@ const findLongestCommon = (a: unknown[], b: unknown[]): Pair[] | undefined => {
   return pairs.reverse();
 };
 
-// Most of the items can be repeated ones.
 const matchRepeated = (a: unknown[], b: unknown[]): Pair[] => {
+  // The items that only one side has can't match, but they would add steps.
   const getIndices = (items: unknown[], others: unknown[]) => {
     const values = new Set(others);
     return [...items.keys()].filter((i) => values.has(items[i]));
@@ -133,7 +133,6 @@ const matchRepeated = (a: unknown[], b: unknown[]): Pair[] => {
   );
 };
 
-// Pairs up equal items, in the order of both arrays.
 export const matchItems = (a: unknown[], b: unknown[]): Pair[] => {
   let start = 0;
   while (

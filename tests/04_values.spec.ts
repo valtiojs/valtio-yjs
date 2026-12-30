@@ -121,6 +121,22 @@ describe('values that Yjs can store', () => {
     expect(y.get('arr').length).toBe(4);
   });
 
+  it('leaves a subdocument in Yjs, with null for it in the state', async () => {
+    const y = new Y.Doc().getMap<any>('map');
+    const subdoc = new Y.Doc();
+    y.set('page', subdoc);
+    const item = new Y.Doc();
+    y.set('list', Y.Array.from([item, 1]));
+    const p = proxy<State>({});
+    bind(p, y);
+    subdoc.getMap('map').set('n', 1);
+    p.list.push(2);
+    await Promise.resolve();
+    expect(p).toEqual({ page: null, list: [null, 1, 2] });
+    expect(y.get('page')).toBe(subdoc);
+    expect(y.get('list').toArray()).toEqual([item, 1, 2]);
+  });
+
   it('sends the edits of a plain object in Yjs', async () => {
     const { p, y } = setup();
     const plain = { x: { n: [1] } };
@@ -215,6 +231,32 @@ describe('getters', () => {
     expect(p.user.full).toBe('a!');
   });
 
+  it('of a class stay when the document has their key', () => {
+    class User {
+      first = '';
+      get full(): string {
+        return `${this.first} x`;
+      }
+    }
+    const y = new Y.Doc().getMap<any>('map');
+    const createYUser = () =>
+      new Y.Map(Object.entries({ first: 'a', full: 'old' }));
+    y.set('user', createYUser());
+    y.set('full', 'old');
+    const p = proxy(Object.assign(new User(), { user: new User() }));
+    bind(p as unknown as State, y);
+    expect(p.user.full).toBe('a x');
+    y.doc!.transact(() => {
+      y.set('full', 'new');
+      y.set('first', 'b');
+    });
+    expect(p.first).toBe('b');
+    expect(p.full).toBe('b x');
+    const { user } = p;
+    y.set('user', createYUser());
+    expect(p.user).toBe(user);
+  });
+
   it('keep what they are when the document has their key', async () => {
     const y = new Y.Doc().getMap<any>('map');
     y.set('n', 2);
@@ -273,16 +315,17 @@ describe('values that Yjs cannot store', () => {
   it('are left out of an object', async () => {
     const { p, y } = setup();
     const fn = () => {};
-    p.obj = { a: 1, fn, map: proxyMap(), date: new Date(0) };
+    const doc = new Y.Doc();
+    p.obj = { a: 1, fn, map: proxyMap(), date: new Date(0), doc };
     await Promise.resolve();
     expect(y.toJSON()).toEqual({ obj: { a: 1 } });
-    expect(warn).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(4);
     p.obj.a = 2;
     await Promise.resolve();
     expect(y.toJSON()).toEqual({ obj: { a: 2 } });
     y.get('obj').set('a', 3);
     expect(p.obj).toMatchObject({ a: 3, fn });
-    expect(warn).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(4);
   });
 
   it('delete the key that had another value', async () => {
@@ -324,7 +367,10 @@ describe('values that Yjs cannot store', () => {
     const socket = ref({});
     const map = proxyMap([['k', 1]]);
     const p = proxy<State>({ user: { name: '', socket, map, old: 1 } });
+    p.user.parent = p;
     bind(p, y);
+    expect(p.user.parent).toBe(p);
+    delete p.user.parent;
     expect(p.user).toEqual({ name: 'a', socket, map });
     expect(p.user.socket).toBe(socket);
     expect(p.user.map.get('k')).toBe(1);

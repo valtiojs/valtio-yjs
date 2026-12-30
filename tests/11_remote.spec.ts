@@ -121,6 +121,35 @@ describe('an update from another client', () => {
     expect(y1.toJSON()).toEqual(p1);
   });
 
+  it('wins over an earlier write when it writes the last value again', async () => {
+    const { p1, y1 } = setup({ n: 1, user: { n: 1 } });
+    p1.n = 2;
+    p1.user.n = 2;
+    y1.doc!.transact(() => {
+      y1.set('n', 1);
+      y1.set('user', new Y.Map([['n', 1]]));
+    });
+    await flush();
+    expect(p1).toEqual({ n: 1, user: { n: 1 } });
+    expect(y1.toJSON()).toEqual(p1);
+  });
+
+  it('wins over an earlier write when it edits a Y.Text', async () => {
+    const { p1, y1 } = setup({});
+    y1.set('text', new Y.Text('a'));
+    p1.text = 'local';
+    p1.n = 1;
+    p1.other = 1;
+    y1.doc!.transact(() => {
+      y1.set('n', 2);
+      y1.get('text').insert(1, 'b');
+    });
+    await flush();
+    expect(p1).toEqual({ text: 'ab', n: 2, other: 1 });
+    expect(y1.get('text')).toBeInstanceOf(Y.Text);
+    expect(y1.toJSON()).toEqual(p1);
+  });
+
   it('wins over an edit in an object that it replaces', async () => {
     const { p1, y1, y2, pull } = setup({ user: { name: 'a', n: 0 }, item: {} });
     y2.set('user', new Y.Map([['name', 'b']]));
@@ -257,6 +286,34 @@ describe('bind', () => {
     const expected = { n: 1, list: ['a'], user: { n: 1 }, back: 2, other: 1 };
     expect(p).toEqual(expected);
     expect(y.toJSON()).toEqual(expected);
+  });
+
+  it('sends the writes after it in an observer', async () => {
+    const y = new Y.Doc().getMap<any>('map');
+    const p = proxy<State>({});
+    const observer = () => {
+      y.unobserve(observer);
+      bind(p, y);
+      ++p.n;
+    };
+    y.observe(observer);
+    y.set('n', 1);
+    await flush();
+    expect(p).toEqual({ n: 2 });
+    expect(y.toJSON()).toEqual(p);
+  });
+
+  it('gets what a subscriber writes to Yjs for it', () => {
+    const y = new Y.Doc().getMap<any>('map');
+    y.set('n', 1);
+    const p = proxy<State>({ n: 0 });
+    subscribe(p, () => {
+      if (p.n === 1) {
+        y.set('n', 2);
+      }
+    });
+    bind(p, y);
+    expect(p).toEqual({ n: 2 });
   });
 
   it('gets what a beforeTransaction listener writes', async () => {

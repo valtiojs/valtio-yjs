@@ -95,7 +95,7 @@ So read the `Y.Map`, or call `undo`, in a later microtask than the write, such a
 
 A Yjs transaction, such as an update from another client, is applied to the proxy at once, in one `batch`.
 
-In a callback of `subscribe` or in an `effect` of valtio-reactive, write to the state, not to the `Y.Map`. A write to the `Y.Map` there sends the state as it is, and it can be in the middle of an array method, such as `splice`.
+In a callback of `subscribe` or in an `effect` of valtio-reactive, write to the state, not to the `Y.Map`. A write to the `Y.Map` there sends the state as it is, and it can be in the middle of an array method, such as `splice`. The same goes for unbinding there, so do it in a microtask.
 
 ### Values
 
@@ -104,7 +104,9 @@ In a callback of `subscribe` or in an `effect` of valtio-reactive, write to the 
 - Values that Yjs can't store, such as functions, `ref` objects, a `Date`, a `proxyMap` or a `proxySet`, aren't synced either, which warns in development. The same goes for an object inside itself. Other clients see `null` in place of such an array item, and no key in an object. A new object from Yjs also gets these values from the one it replaces.
 - `undefined` and a `bigint` are synced in an object. In an array, other clients see `null`.
 - A `Y.Text` in the `Y.Map` or `Y.Array` is a string in the state. Edit it with Yjs, since writing the string in the state replaces the `Y.Text`. The same goes for moving an array item that has one.
-- Subdocuments (a `Y.Doc` in the `Y.Map` or `Y.Array`) aren't supported.
+- A plain object or array that other code stored in Yjs becomes a `Y.Map` or a `Y.Array` when you edit it in the state. Don't have it in the state twice, since `bind` can't separate it as described below.
+- A subdocument (a `Y.Doc` in the `Y.Map` or `Y.Array`) is `null` in the state.
+- Don't freeze the objects of the state. A change from Yjs is written to them, so it throws.
 
 ### Edits at the same time
 
@@ -116,7 +118,7 @@ In a callback of `subscribe` or in an `effect` of valtio-reactive, write to the 
 - **When several items change places**, such as two that are swapped, `bind` can't tell which one you moved, so either of them can be the one that is inserted again. Among equal strings or numbers in an array, it can't tell which one changed either, so if another client edits a value next to it, the result can differ from the edits.
 - **An object that is in the state twice** is two objects in Yjs. If one of them changes in Yjs, such as by another client, the state gets two objects too. To refer to an object, keep its id instead.
 
-A change in an array takes time in proportion to its length: about 20 ms for an edit in 10,000 objects, and about 50 ms for an insert at the start.
+A change in an array or an object takes time in proportion to the number of its items or keys: about 20 ms for an edit in 10,000 objects, and about 50 ms for an insert at the start of an array.
 
 ## Demos
 

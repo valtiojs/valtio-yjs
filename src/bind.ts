@@ -10,6 +10,7 @@ import {
   hasOwn,
   hasValue,
   isEqual,
+  isGetter,
   isNode,
   isSupported,
   isSupportedItem,
@@ -89,7 +90,8 @@ const toYItems = (items: unknown[], ancestors: readonly unknown[]): unknown[] =>
  *
  * `options.transactionOrigin` is the origin of the Yjs transactions of `bind`.
  *
- * It throws if the kinds don't match, or if the shared type isn't in a `Y.Doc`.
+ * It throws if the state isn't a proxy of an object or an array, or if the shared
+ * type is of the other kind or isn't in a `Y.Doc`.
  *
  * @example
  * const state = proxy({});
@@ -119,10 +121,13 @@ export function bind<T>(
   const yNodes = new WeakMap<AnyObject, YNode[]>();
   // What each array had in Yjs at the last sync, at the indices of the state.
   const syncedItems = new WeakMap<Y.Array<unknown>, unknown[]>();
+  // The values of maps that the state has, and whether they were deleted.
+  const syncedEntries = new WeakMap<Y.Item, boolean>();
   // The snapshot of the state at the last sync.
   let synced: AnyObject;
   let ownTransaction: Y.Transaction | undefined;
-  let incomingEvents: Y.YEvent<Y.AbstractType<unknown>>[] = [];
+  // The keys whose values in Yjs replace what was written to them before.
+  let incomingKeys = new Map<YNode, string[]>();
 
   const link = (yv: unknown, value: unknown) => {
     if (!isYNode(yv) || !isNode(value)) {
@@ -136,6 +141,7 @@ export function bind<T>(
       ]);
     }
     if (yv instanceof Y.Map) {
+      yv._map.forEach((item) => syncedEntries.set(item, item.deleted));
       yv.forEach((child, key) => {
         if (hasValue(value, key)) {
           link(child, value[key]);
@@ -192,32 +198,21 @@ export function bind<T>(
     next: AnyObject,
   ) => {
     const ancestors = getAncestors(yMap);
-    const incomingKeys = incomingEvents.find(
-      (event) => event.target === yMap,
-    )?.keys;
-    // A value that isn't in the state yet replaces what was written before it.
-    const isIncoming = (key: string) =>
-      incomingKeys?.has(key) &&
-      (hasValue(base, key)
-        ? !yMap.has(key) || !isEqual(base[key], toPlain(yMap.get(key)))
-        : yMap.has(key));
     for (const key of new Set([...Object.keys(base), ...Object.keys(next)])) {
       const wasValue = hasValue(base, key);
       if (
         (hasValue(next, key)
           ? wasValue && Object.is(base[key], next[key])
           : !wasValue) ||
-        isIncoming(key)
+        incomingKeys.get(yMap)?.includes(key)
       ) {
-        continue;
-      }
-      if (!hasValue(next, key)) {
-        yMap.delete(key);
         continue;
       }
       const value = node[key];
       const yv = yMap.get(key);
-      if (isLinked(yv, value)) {
+      if (!hasValue(next, key)) {
+        yMap.delete(key);
+      } else if (isLinked(yv, value)) {
         send(yv as YNode, value as AnyObject, base[key] as AnyObject);
       } else if (!isSupported(value, ancestors)) {
         if (!wasValue || yMap.has(key)) {
@@ -229,6 +224,10 @@ export function bind<T>(
           yMap.set(key, toYValue(value, ancestors));
         }
         link(yMap.get(key), value);
+      }
+      const item = yMap._map.get(key);
+      if (item) {
+        syncedEntries.set(item, item.deleted);
       }
     }
   };
@@ -326,10 +325,11 @@ export function bind<T>(
 
   const receiveValue = (yParent: YNode, key: string | number, yv: unknown) => {
     const node = nodes.get(yParent)!;
+    const ancestors = getAncestors(yParent);
     const value = node[key];
     const plain = toPlain(yv);
-    if (!hasOwn(node, key) || !isEqual(value, plain, getAncestors(yParent))) {
-      node[key] = keepUnsynced(plain, value);
+    if (!hasOwn(node, key) || !isEqual(value, plain, ancestors)) {
+      node[key] = keepUnsynced(plain, value, ancestors);
     }
     link(yv, node[key]);
   };
@@ -337,13 +337,12 @@ export function bind<T>(
   const receiveMap = (yMap: Y.Map<unknown>, keys: Iterable<string>) => {
     const node = nodes.get(yMap)!;
     for (const key of keys) {
-      const isOwn = hasOwn(node, key);
-      if (key === '__proto__' || (isOwn && !hasValue(node, key))) {
+      if (isGetter(node, key)) {
         continue;
       }
       if (yMap.has(key)) {
         receiveValue(yMap, key, yMap.get(key));
-      } else if (isOwn && isSupported(node[key])) {
+      } else if (hasOwn(node, key) && isSupported(node[key])) {
         delete node[key];
       }
     }
@@ -399,7 +398,8 @@ export function bind<T>(
     );
   };
 
-  const sendAll = () => {
+  const sendAll = (keys = new Map<YNode, string[]>()) => {
+    incomingKeys = keys;
     const base = synced;
     synced = snapshot(root) as AnyObject;
     if (synced !== base) {
@@ -418,19 +418,28 @@ export function bind<T>(
     if (transaction === ownTransaction) {
       return;
     }
+    const newKeys = new Map<YNode, string[]>();
+    const changes = events.map((event) => {
+      let target: Y.AbstractType<unknown> | null = event.target;
+      let keys = [...event.keys.keys()];
+      let targetNewKeys = keys.filter((key) => {
+        const item = event.target._map.get(key)!;
+        return syncedEntries.get(item) !== item.deleted;
+      });
+      // Nothing follows the edits of a `Y.Text`, which is a string in the state.
+      while (target && !nodes.has(target)) {
+        keys = targetNewKeys = [target._item?.parentSub ?? ''];
+        target = target.parent;
+      }
+      if (target instanceof Y.Map) {
+        newKeys.set(target, [...(newKeys.get(target) ?? []), ...targetNewKeys]);
+      }
+      return { event, target, keys };
+    });
     // First, since what is received replaces the writes that aren't sent yet.
-    incomingEvents = events;
-    sendAll();
-    incomingEvents = [];
+    sendAll(newKeys);
     batchAsWrite(() => {
-      for (const event of events) {
-        let target: Y.AbstractType<unknown> | null = event.target;
-        let keys: Iterable<string> = event.keys.keys();
-        // Nothing follows the edits of a `Y.Text`, which is a string in the state.
-        while (target && !nodes.has(target)) {
-          keys = [target._item?.parentSub ?? ''];
-          target = target.parent;
-        }
+      for (const { event, target, keys } of changes) {
         // `sendAll` can have moved it, which makes a new one.
         if (!isYNode(target) || target._item?.deleted) {
           continue;
@@ -479,6 +488,8 @@ export function bind<T>(
         yItems.length,
       ) as unknown as AnyObject;
     }
+    // Before the subscribers of the state run, since they can write to Yjs.
+    yRoot.observeDeep(receiveEvents);
   });
 
   let isBound = true;
@@ -490,7 +501,6 @@ export function bind<T>(
       }
     });
   });
-  yRoot.observeDeep(receiveEvents);
   sendAll();
   // It can be the transaction of the caller, which can write more in it.
   ownTransaction = undefined;
