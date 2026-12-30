@@ -40,7 +40,10 @@ export const isNode = (x: unknown): x is AnyObject =>
 export const isSupported = (x: unknown, ancestors: readonly unknown[] = []) =>
   isObject(x)
     ? x instanceof Uint8Array || (isNode(x) && !ancestors.includes(x))
-    : typeof x !== 'function' && typeof x !== 'symbol';
+    : typeof x !== 'function' &&
+      typeof x !== 'symbol' &&
+      // Yjs stores 64 bits.
+      (typeof x !== 'bigint' || BigInt.asIntN(64, x) === x);
 
 // A `Y.Map` can store a bigint, but a `Y.Array` can't.
 export const isSupportedItem = (x: unknown, ancestors?: readonly unknown[]) =>
@@ -50,7 +53,7 @@ export const toItem = (x: unknown, ancestors?: readonly unknown[]) =>
   isSupportedItem(x, ancestors) ? (x ?? null) : null;
 
 // A proxy and its snapshots have the same key.
-export const toItemKey = (x: unknown) =>
+export const toItemKey = (x: unknown): unknown =>
   isNode(x) ? getObjectId(x) : toItem(x);
 
 const toPlainObject = (entries: Iterable<[string, unknown]>): AnyObject => {

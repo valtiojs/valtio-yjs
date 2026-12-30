@@ -86,6 +86,11 @@ describe('values that Yjs can store', () => {
     expect(y.get('n')).toBe(BigInt(2));
     y.delete('n');
     expect('n' in p).toBe(false);
+    p.n = BigInt(2) ** BigInt(63);
+    p.m = p.n - BigInt(1);
+    await Promise.resolve();
+    expect([...y.keys()]).toEqual(['m']);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('syncs NaN and -0 in an array', async () => {
@@ -151,6 +156,15 @@ describe('values that Yjs can store', () => {
       arr: [{ x: { n: [1, 3] } }, 1],
     });
     expect(y.get('obj')).toBeInstanceOf(Y.Map);
+  });
+
+  it('keeps a plain object in Yjs when an equal one replaces it', async () => {
+    const { p, y } = setup();
+    const item = { n: 1 };
+    y.set('items', Y.Array.from([item]));
+    p.items[0] = { n: 1 };
+    await Promise.resolve();
+    expect(y.get('items').get(0)).toBe(item);
   });
 });
 
@@ -403,6 +417,14 @@ describe('values that Yjs cannot store', () => {
     expect(y.toJSON()).toEqual(p);
   });
 
+  it('are an array that contains itself in place of an equal array', async () => {
+    const { p, y } = setup({ list: [null, [null, null]] });
+    p.list[1] = p.list;
+    await Promise.resolve();
+    expect(p.list[1]).toBe(p.list);
+    expect(y.toJSON()).toEqual({ list: [null, null] });
+  });
+
   it('are objects that contain themselves', async () => {
     const { p, y } = setup();
     const obj: State = { a: 1, arr: [0] };
@@ -521,6 +543,18 @@ describe('objects', () => {
     await Promise.resolve();
     y.set('selected', new Y.Map([['id', 2]]));
     expect(p).toEqual({ items: [{ id: 1 }, { id: 2 }], selected: { id: 2 } });
+  });
+
+  it('keeps the shared type of an array item replaced with an equal one', async () => {
+    const { p, y } = setup({ items: [{ n: 1, tags: ['a', { m: 1 }] }] });
+    const yItem = y.get('items').get(0);
+    p.items[0] = { n: 1, tags: ['a', { m: 1 }] };
+    await Promise.resolve();
+    expect(y.get('items').get(0)).toBe(yItem);
+    p.items[0].tags[1].m = 2;
+    yItem.set('n', 2);
+    expect(p).toEqual({ items: [{ n: 2, tags: ['a', { m: 2 }] }] });
+    expect(y.toJSON()).toEqual(p);
   });
 
   it('keeps the shared type of an object replaced with an equal one', async () => {

@@ -23,6 +23,13 @@ import {
   type YNode,
 } from './values.js';
 
+type Change = {
+  event: Y.YEvent<Y.AbstractType<unknown>>;
+  keys: Set<string>;
+  // The keys whose values in Yjs replace what was written to them before.
+  newKeys: Set<string>;
+};
+
 type Options = {
   transactionOrigin?: unknown;
 };
@@ -129,8 +136,7 @@ export function bind<T>(
   // The snapshot of the state at the last sync.
   let synced: AnyObject;
   let ownTransaction: Y.Transaction | undefined;
-  // The keys whose values in Yjs replace what was written to them before.
-  let incomingKeys = new Map<YNode, string[]>();
+  let incomingChanges: ReadonlyMap<unknown, Change>;
 
   const link = (yv: unknown, value: unknown) => {
     if (!isYNode(yv) || !isNode(value)) {
@@ -140,12 +146,16 @@ export function bind<T>(
       nodes.set(yv, value);
       const copies = yNodes.get(value) ?? new Set();
       yNodes.set(value, copies.add(yv));
-      // An object that moves leaves a deleted one behind each time.
+      // An object that moves leaves a deleted one behind each time, so two are checked.
+      let checks = 0;
       for (const other of copies) {
-        if (!other._item?.deleted) {
+        if (++checks > 2) {
           break;
         }
         copies.delete(other);
+        if (!other._item?.deleted) {
+          copies.add(other);
+        }
       }
     }
     if (yv instanceof Y.Map) {
@@ -216,7 +226,7 @@ export function bind<T>(
         (hasValue(next, key)
           ? wasValue && Object.is(base[key], next[key])
           : !wasValue) ||
-        incomingKeys.get(yMap)?.includes(key)
+        incomingChanges.get(yMap)?.newKeys.has(key)
       ) {
         continue;
       }
@@ -260,12 +270,36 @@ export function bind<T>(
       return;
     }
     syncedSnapshots.set(yArray, next);
+    const lastYItems = syncedItems.get(yArray)!;
+    const lastItems = [...base];
+    const lastKeys = lastItems.map(toItemKey);
+    const nextKeys = Array.from(next, toItemKey);
+    const lastKeySet = new Set(lastKeys);
+    const nextKeySet = new Set(nextKeys);
+    // An object that replaces an equal one in the same place isn't a change.
+    nextKeys.forEach((key, j) => {
+      if (lastKeySet.has(key)) {
+        return;
+      }
+      const value = node[j];
+      if (!isNode(value) || !isSupported(value, ancestors)) {
+        return;
+      }
+      const i = [j, j + base.length - next.length].find(
+        (index) =>
+          isNode(lastItems[index]) &&
+          !nextKeySet.has(lastKeys[index]) &&
+          isEqual(value, toPlain(lastYItems[index]), ancestors),
+      );
+      if (i !== undefined) {
+        lastItems[i] = next[j];
+        lastKeys[i] = key;
+        link(lastYItems[i], value);
+      }
+    });
     const yItems = yArray.toArray();
-    const matchedYItems = matchItems(syncedItems.get(yArray)!, yItems);
-    const matchedItems = matchItems(
-      Array.from(base, toItemKey),
-      Array.from(next, toItemKey),
-    );
+    const matchedYItems = matchItems(lastYItems, yItems);
+    const matchedItems = matchItems(lastKeys, nextKeys);
     const yIndices = new Map(matchedYItems);
     // Has no index for an item that another client deleted.
     const nextYIndices: (number | undefined)[] = [];
@@ -309,11 +343,11 @@ export function bind<T>(
         const yIndex = yIndices.get(baseEnd)! + shift;
         nextYIndices[nextEnd] = yIndex;
         insertIndex = yIndex + 1;
-        if (base[baseEnd] !== next[nextEnd] && isNode(next[nextEnd])) {
+        if (lastItems[baseEnd] !== next[nextEnd] && isNode(next[nextEnd])) {
           const yv = yItems[yIndex - shift];
           const value = node[nextEnd] as AnyObject;
           if (isYNode(yv)) {
-            send(yv, value, base[baseEnd] as AnyObject);
+            send(yv, value, lastItems[baseEnd] as AnyObject);
           } else if (isSupported(value, ancestors)) {
             yArray.delete(yIndex);
             yArray.insert(yIndex, [toYValue(value, ancestors)]);
@@ -414,8 +448,8 @@ export function bind<T>(
     );
   };
 
-  const sendAll = (keys = new Map<YNode, string[]>()) => {
-    incomingKeys = keys;
+  const sendAll = (changes: typeof incomingChanges = new Map()) => {
+    incomingChanges = changes;
     if (snapshot(root) !== synced) {
       doc.transact((transaction) => {
         // A `beforeTransaction` listener can have written in it already.
@@ -434,28 +468,32 @@ export function bind<T>(
     if (transaction === ownTransaction) {
       return;
     }
-    const newKeys = new Map<YNode, string[]>();
-    const changes = events.map((event) => {
-      let target: Y.AbstractType<unknown> | null = event.target;
-      let keys = [...event.keys.keys()];
-      let targetNewKeys = keys.filter((key) => {
+    const changes = new Map<Y.AbstractType<unknown>, Change>();
+    for (const event of events) {
+      let { target } = event;
+      let keys = [...transaction.changed.get(target as never)!];
+      let newKeys = [...event.keys.keys()].filter((key) => {
         const item = event.target._map.get(key)!;
         return syncedEntries.get(item) !== item.deleted;
       });
       // Nothing follows the edits of a `Y.Text`, which is a string in the state.
-      while (target && !nodes.has(target)) {
-        keys = targetNewKeys = [target._item?.parentSub ?? ''];
-        target = target.parent;
+      while (!nodes.has(target)) {
+        keys = newKeys = [target._item!.parentSub!];
+        target = target.parent!;
       }
-      if (target instanceof Y.Map) {
-        newKeys.set(target, [...(newKeys.get(target) ?? []), ...targetNewKeys]);
-      }
-      return { event, target, keys };
-    });
+      const change = changes.get(target) ?? {
+        event,
+        keys: new Set(),
+        newKeys: new Set(),
+      };
+      keys.forEach((key) => change.keys.add(key!));
+      newKeys.forEach((key) => change.newKeys.add(key));
+      changes.set(target, change);
+    }
     // First, since what is received replaces the writes that aren't sent yet.
-    sendAll(newKeys);
+    sendAll(changes);
     batchAsWrite(() => {
-      for (const { event, target, keys } of changes) {
+      for (const [target, { event, keys }] of changes) {
         // `sendAll` can have moved it, which makes a new one.
         if (!isYNode(target) || target._item?.deleted) {
           continue;
@@ -469,8 +507,12 @@ export function bind<T>(
         }
       }
       synced = snapshot(root) as AnyObject;
-      for (const { target } of changes) {
-        for (let yNode = target; yNode; yNode = yNode.parent) {
+      for (const target of changes.keys()) {
+        for (
+          let yNode: typeof target | null = target;
+          yNode;
+          yNode = yNode.parent
+        ) {
           const node = nodes.get(yNode);
           if (yNode instanceof Y.Array && node) {
             syncedSnapshots.set(yNode, snapshot(node));
@@ -493,15 +535,17 @@ export function bind<T>(
       });
     } else {
       const items = root as unknown as unknown[];
-      const rest = [...items];
+      const oldItems = [...items];
       const yItems = yRoot.toArray();
+      let used = 0;
       const merged = yItems.map((yv) => {
         const plain = toPlain(yv);
-        return rest.length && isEqual(toItem(rest[0], [root]), plain, [root])
-          ? rest.shift()
+        return used < oldItems.length &&
+          isEqual(toItem(oldItems[used], [root]), plain, [root])
+          ? oldItems[used++]
           : plain;
       });
-      [...merged, ...rest].forEach((item, i) => {
+      [...merged, ...oldItems.slice(used)].forEach((item, i) => {
         if (i >= items.length || !Object.is(items[i], item)) {
           items[i] = item;
         }

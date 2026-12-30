@@ -175,6 +175,46 @@ describe('edits of an array by two clients', () => {
     expect(result).toEqual([0, 1, 0, 1, 0]);
   });
 
+  it('replace the items with equal ones and edit one', async () => {
+    const result = await editBoth(
+      createItems('abc'),
+      (p) => {
+        p.splice(0, 3, ...createItems('abc'));
+      },
+      (p) => {
+        p.splice(0, 3, ...createItems('abc'));
+        p[1]!.n = 5;
+      },
+    );
+    expect(format(result)).toBe('a b5 c');
+  });
+
+  it('replace the items with equal ones, with a new one at an end', async () => {
+    for (const ids of ['xabc', 'abcx']) {
+      const result = await editBoth(
+        createItems('abc'),
+        (p) => {
+          p.splice(0, 3, ...createItems(ids));
+        },
+        (p) => {
+          p[1]!.n = 5;
+        },
+      );
+      expect(format(result)).toBe([...ids].join(' ').replace('b', 'b5'));
+    }
+  });
+
+  it('insert an equal item before one and edit that one', async () => {
+    const result = await editBoth(
+      createItems('ab'),
+      (p) => p.unshift(...createItems('a')),
+      (p) => {
+        p[0]!.n = 5;
+      },
+    );
+    expect(format(result)).toBe('a a5 b');
+  });
+
   it('delete the same item', async () => {
     const result = await editBoth(
       ['a', 'b', 'c', 'd'],

@@ -274,6 +274,12 @@ describe('bind', () => {
       doc.getArray<Y.Map<number>>('arr').get(0).set('n', 2);
     });
     expect(p2).toEqual([{ n: 2 }]);
+    const p3 = proxy<State>({ draft: 1, n: 1 });
+    doc.transact(() => {
+      bind(p3, doc.getMap<any>('map3'));
+      doc.getMap('map3').delete('draft');
+    });
+    expect(p3).toEqual({ n: 1 });
   });
 
   it('sends the writes after it in the same transaction', async () => {
