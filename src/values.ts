@@ -21,7 +21,7 @@ export const isYNode = (x: unknown): x is YNode =>
 export const hasOwn = (obj: object, key: string | number): boolean =>
   Object.prototype.hasOwnProperty.call(obj, key);
 
-export const hasValue = (obj: object, key: string): boolean => {
+export const hasValue = (obj: object, key: PropertyKey): boolean => {
   const desc = Reflect.getOwnPropertyDescriptor(obj, key);
   return !!desc && 'value' in desc;
 };
@@ -29,23 +29,29 @@ export const hasValue = (obj: object, key: string): boolean => {
 // An object or an array in a proxy or a snapshot, whose contents are synced.
 export const isNode = (x: unknown): x is AnyObject =>
   isObject(x) &&
-  (isProxyObject(x) || hasValue(x, snapshotBrand as never)) &&
+  (isProxyObject(x) || hasValue(x, snapshotBrand)) &&
   !isRef(x) &&
   // `proxyMap` and `proxySet` keep their data in a closure.
   (Array.isArray(x) || !(Symbol.iterator in x)) &&
   !(x instanceof Y.AbstractType);
 
-export const isSupported = (x: unknown): boolean =>
+// An object that is one of its own `ancestors` can't be stored.
+export const isSupported = (
+  x: unknown,
+  ancestors: readonly unknown[] = [],
+): boolean =>
   isObject(x)
-    ? x instanceof Uint8Array || isNode(x)
+    ? x instanceof Uint8Array || (isNode(x) && !ancestors.includes(x))
     : typeof x !== 'function' && typeof x !== 'symbol';
 
 // A `Y.Map` can store a bigint, but a `Y.Array` can't.
-export const isSupportedItem = (x: unknown): boolean =>
-  isSupported(x) && typeof x !== 'bigint';
+export const isSupportedItem = (
+  x: unknown,
+  ancestors?: readonly unknown[],
+): boolean => isSupported(x, ancestors) && typeof x !== 'bigint';
 
-export const toItem = (x: unknown): unknown =>
-  isSupportedItem(x) ? (x ?? null) : null;
+export const toItem = (x: unknown, ancestors?: readonly unknown[]): unknown =>
+  isSupportedItem(x, ancestors) ? (x ?? null) : null;
 
 // A proxy and its snapshots have the same key.
 export const toItemKey = (x: unknown): unknown =>
@@ -84,8 +90,12 @@ export const toPlain = (yv: unknown): unknown => {
 const isGetter = (obj: object, key: string): boolean =>
   hasOwn(obj, key) && !hasValue(obj, key);
 
-// `plain` is a result of `toPlain`.
-export const isEqual = (x: unknown, plain: unknown): boolean => {
+// Whether `x` is stored in Yjs as `plain`, which is a result of `toPlain`.
+export const isEqual = (
+  x: unknown,
+  plain: unknown,
+  ancestors: readonly unknown[] = [],
+): boolean => {
   if (x instanceof Uint8Array) {
     return (
       plain instanceof Uint8Array &&
@@ -96,41 +106,46 @@ export const isEqual = (x: unknown, plain: unknown): boolean => {
   if (!isNode(x)) {
     return Object.is(x, plain);
   }
+  const nextAncestors = [...ancestors, x];
   if (Array.isArray(x)) {
     return (
       Array.isArray(plain) &&
       x.length === plain.length &&
-      plain.every((item, i) => isEqual(toItem(x[i]), item))
+      plain.every((item, i) =>
+        isEqual(toItem(x[i], nextAncestors), item, nextAncestors),
+      )
     );
   }
   if (!isPlainObject(plain)) {
     return false;
   }
   const keys = Object.keys(x).filter(
-    (key) => hasValue(x, key) && isSupported(x[key]),
+    (key) => hasValue(x, key) && isSupported(x[key], nextAncestors),
   );
   const plainKeys = Object.keys(plain).filter((key) => !isGetter(x, key));
   return (
     keys.length === plainKeys.length &&
-    keys.every((key) => hasValue(plain, key) && isEqual(x[key], plain[key]))
+    keys.every(
+      (key) =>
+        hasValue(plain, key) && isEqual(x[key], plain[key], nextAncestors),
+    )
   );
 };
 
-// Gives `plain` the class, the getters and the functions of the object `x` that
-// it replaces.
+// Gives `plain` the class and the getters of the object `x` that it replaces, and
+// the values of `x` that Yjs can't store.
 export const keepUnsynced = (plain: unknown, x: unknown): unknown => {
   if (!isPlainObject(plain) || !isNode(x) || Array.isArray(x)) {
     return plain;
   }
   for (const key of Object.keys(x)) {
-    if (
-      isGetter(x, key) ||
-      (!hasOwn(plain, key) && typeof x[key] === 'function')
-    ) {
+    if (isGetter(x, key)) {
       const desc = Reflect.getOwnPropertyDescriptor(x, key)!;
       Object.defineProperty(plain, key, desc);
     } else if (hasOwn(plain, key)) {
       plain[key] = keepUnsynced(plain[key], x[key]);
+    } else if (!isSupported(x[key])) {
+      plain[key] = x[key];
     }
   }
   return Object.setPrototypeOf(plain, Object.getPrototypeOf(x));

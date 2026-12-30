@@ -100,7 +100,12 @@ describe('an update from another client', () => {
   });
 
   it('wins over an earlier write to the same key', async () => {
-    const { p1, y1 } = setup({ a: 1, b: 1, c: 1, d: 1 });
+    const { p1, y1 } = setup({
+      a: 1,
+      b: 1,
+      c: undefined,
+      d: 1,
+    });
     p1.a = 2;
     delete p1.b;
     p1.c = 2;
@@ -183,6 +188,27 @@ describe('bind', () => {
     expect(callback).toHaveBeenCalledTimes(1);
   });
 
+  it('can be called twice for a state that contains itself', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const doc = new Y.Doc();
+    const y = doc.getMap<any>('map');
+    const p = proxy<State>({ list: [], child: { n: 1 } });
+    p.child.parent = p;
+    const unbind = bind(p, y);
+    bind(p, y);
+    const callback = vi.fn();
+    doc.on('update', callback);
+    p.list.push(p);
+    p.added = { parent: p };
+    await flush();
+    warn.mockRestore();
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(y.toJSON()).toEqual({ list: [null], child: { n: 1 }, added: {} });
+    unbind();
+    bind(p, y);
+    expect(p.child.parent).toBe(p);
+  });
+
   it('stops when an observer throws', () => {
     const { p1, y1, unbind } = setup({ n: 0 });
     y1.observe(() => {
@@ -212,6 +238,43 @@ describe('bind', () => {
     expect(p2).toEqual([{ n: 2 }]);
   });
 
+  it('sends the writes after it in the same transaction', async () => {
+    const doc = new Y.Doc();
+    const y = doc.getMap<any>('map');
+    const p = proxy<State>({ n: 0, old: 1, list: [], user: { n: 0 } });
+    y.set('back', 1);
+    doc.transact(() => {
+      y.delete('back');
+      bind(p, y);
+      p.back = 2;
+      ++p.n;
+      p.list.push('a');
+      p.user.n = 1;
+      delete p.old;
+      y.set('other', 1);
+      p.other = 2;
+    });
+    const expected = { n: 1, list: ['a'], user: { n: 1 }, back: 2, other: 1 };
+    expect(p).toEqual(expected);
+    expect(y.toJSON()).toEqual(expected);
+  });
+
+  it('gets what a beforeTransaction listener writes', async () => {
+    const doc = new Y.Doc();
+    const y = doc.getMap<any>('map');
+    const p = proxy<State>({ n: 0, list: ['a'] });
+    bind(p, y);
+    doc.once('beforeTransaction', () => {
+      y.set('seen', true);
+      y.get('list').insert(0, ['x']);
+    });
+    p.n = 1;
+    p.list.push('b');
+    await flush();
+    expect(p).toEqual({ n: 1, seen: true, list: ['x', 'a', 'b'] });
+    expect(y.toJSON()).toEqual(p);
+  });
+
   it('adds nothing when an array is bound again', () => {
     const y = new Y.Doc().getArray<any>('arr');
     const p = proxy<any>([1, undefined, new Uint8Array([1]), { id: 1 }]);
@@ -219,6 +282,12 @@ describe('bind', () => {
     bind(p, y)();
     bind(proxy<any>([1, null, new Uint8Array([1]), { id: 1 }]), y)();
     expect(y).toHaveLength(4);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    p.push(p);
+    bind(p, y)();
+    bind(p, y)();
+    warn.mockRestore();
+    expect(y).toHaveLength(5);
   });
 
   it('puts the items of the Y.Array first', () => {

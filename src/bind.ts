@@ -1,4 +1,5 @@
 import {
+  isProxyObject,
   snapshot,
   subscribe,
   unstable_batchAsWrite as batchAsWrite,
@@ -37,9 +38,6 @@ const warnUnsupported = (value: unknown) => {
   }
 };
 
-const canSend = (value: unknown, ancestors: readonly unknown[]) =>
-  isSupported(value) && !ancestors.includes(value);
-
 const toYValue = (value: unknown, ancestors: readonly unknown[]): unknown => {
   if (value instanceof Uint8Array) {
     // A `Y.Map` stores the object itself, and refuses a subclass.
@@ -59,7 +57,7 @@ const toYValue = (value: unknown, ancestors: readonly unknown[]): unknown => {
     if (!hasValue(value, key)) {
       continue;
     }
-    if (canSend(value[key], nextAncestors)) {
+    if (isSupported(value[key], nextAncestors)) {
       yMap.set(key, toYValue(value[key], nextAncestors));
     } else {
       warnUnsupported(value[key]);
@@ -70,11 +68,10 @@ const toYValue = (value: unknown, ancestors: readonly unknown[]): unknown => {
 
 const toYItems = (items: unknown[], ancestors: readonly unknown[]): unknown[] =>
   Array.from(items, (item) => {
-    if (isSupportedItem(item) && canSend(item, ancestors)) {
-      return toYValue(toItem(item), ancestors);
+    if (!isSupportedItem(item, ancestors)) {
+      warnUnsupported(item);
     }
-    warnUnsupported(item);
-    return null;
+    return toYValue(toItem(item, ancestors), ancestors);
   });
 
 /**
@@ -92,6 +89,8 @@ const toYItems = (items: unknown[], ancestors: readonly unknown[]): unknown[] =>
  *
  * `options.transactionOrigin` is the origin of the Yjs transactions of `bind`.
  *
+ * It throws if the kinds don't match, or if the shared type isn't in a `Y.Doc`.
+ *
  * @example
  * const state = proxy({});
  * const unbind = bind(state, ydoc.getMap('state'));
@@ -101,6 +100,9 @@ export function bind<T>(
   y: Y.Map<T> | Y.Array<T>,
   options: Options = {},
 ): () => void {
+  if (!isProxyObject(p) || !isNode(p)) {
+    throw new Error('bind() requires a proxy of an object or an array.');
+  }
   if (!(Array.isArray(p) ? y instanceof Y.Array : y instanceof Y.Map)) {
     throw new Error(
       'bind() requires a Y.Map for an object, and a Y.Array for an array.',
@@ -190,17 +192,22 @@ export function bind<T>(
     next: AnyObject,
   ) => {
     const ancestors = getAncestors(yMap);
-    // They replace what was written before them.
     const incomingKeys = incomingEvents.find(
       (event) => event.target === yMap,
     )?.keys;
+    // A value that isn't in the state yet replaces what was written before it.
+    const isIncoming = (key: string) =>
+      incomingKeys?.has(key) &&
+      (hasValue(base, key)
+        ? !yMap.has(key) || !isEqual(base[key], toPlain(yMap.get(key)))
+        : yMap.has(key));
     for (const key of new Set([...Object.keys(base), ...Object.keys(next)])) {
       const wasValue = hasValue(base, key);
       if (
-        incomingKeys?.has(key) ||
         (hasValue(next, key)
           ? wasValue && Object.is(base[key], next[key])
-          : !wasValue)
+          : !wasValue) ||
+        isIncoming(key)
       ) {
         continue;
       }
@@ -212,13 +219,13 @@ export function bind<T>(
       const yv = yMap.get(key);
       if (isLinked(yv, value)) {
         send(yv as YNode, value as AnyObject, base[key] as AnyObject);
-      } else if (!canSend(value, ancestors)) {
+      } else if (!isSupported(value, ancestors)) {
         if (!wasValue || yMap.has(key)) {
           warnUnsupported(value);
           yMap.delete(key);
         }
       } else {
-        if (!yMap.has(key) || !isEqual(value, toPlain(yv))) {
+        if (!yMap.has(key) || !isEqual(value, toPlain(yv), ancestors)) {
           yMap.set(key, toYValue(value, ancestors));
         }
         link(yMap.get(key), value);
@@ -243,7 +250,7 @@ export function bind<T>(
     if (
       (matchedYItems.length < Math.max(base.length, yItems.length) ||
         matchedItems.length < Math.min(base.length, next.length)) &&
-      isEqual(node, toPlain(yArray))
+      isEqual(node, toPlain(yArray), ancestors)
     ) {
       link(yArray, node);
       return;
@@ -296,7 +303,7 @@ export function bind<T>(
           const value = node[nextEnd] as AnyObject;
           if (isYNode(yv)) {
             send(yv, value, base[baseEnd] as AnyObject);
-          } else if (canSend(value, ancestors)) {
+          } else if (isSupported(value, ancestors)) {
             yArray.delete(yIndex);
             yArray.insert(yIndex, [toYValue(value, ancestors)]);
             added.push(nextEnd);
@@ -317,44 +324,36 @@ export function bind<T>(
     );
   };
 
-  const receiveValue = (
-    yv: unknown,
-    node: AnyObject | unknown[],
-    key: string | number,
-  ) => {
-    const value = Reflect.get(node, key);
+  const receiveValue = (yParent: YNode, key: string | number, yv: unknown) => {
+    const node = nodes.get(yParent)!;
+    const value = node[key];
     const plain = toPlain(yv);
-    if (!hasOwn(node, key) || !isEqual(value, plain)) {
-      Reflect.set(node, key, keepUnsynced(plain, value));
+    if (!hasOwn(node, key) || !isEqual(value, plain, getAncestors(yParent))) {
+      node[key] = keepUnsynced(plain, value);
     }
-    link(yv, Reflect.get(node, key));
+    link(yv, node[key]);
   };
 
-  const receiveMap = (
-    yMap: Y.Map<unknown>,
-    node: AnyObject,
-    keys: Iterable<string>,
-  ) => {
+  const receiveMap = (yMap: Y.Map<unknown>, keys: Iterable<string>) => {
+    const node = nodes.get(yMap)!;
     for (const key of keys) {
       const isOwn = hasOwn(node, key);
       if (key === '__proto__' || (isOwn && !hasValue(node, key))) {
         continue;
       }
-      if (!yMap.has(key)) {
-        if (isOwn && isSupported(node[key])) {
-          Reflect.deleteProperty(node, key);
-        }
-      } else {
-        receiveValue(yMap.get(key), node, key);
+      if (yMap.has(key)) {
+        receiveValue(yMap, key, yMap.get(key));
+      } else if (isOwn && isSupported(node[key])) {
+        delete node[key];
       }
     }
   };
 
   const receiveArray = (
     yArray: Y.Array<unknown>,
-    node: unknown[],
     event: Y.YEvent<Y.AbstractType<unknown>>,
   ) => {
+    const node = nodes.get(yArray) as unknown as unknown[];
     const yItems = yArray.toArray();
     const items = [...node];
     const kept = new Map(
@@ -362,8 +361,8 @@ export function bind<T>(
     );
     yItems.forEach((yv, j) => {
       const i = kept.get(j);
-      const isUnlinked = yv instanceof Y.AbstractType && !nodes.has(yv);
-      if (i === undefined || isUnlinked) {
+      const isNew = yv instanceof Y.AbstractType && !nodes.has(yv);
+      if (i === undefined || isNew) {
         node[j] = toPlain(yv);
         link(yv, node[j]);
         return;
@@ -373,7 +372,7 @@ export function bind<T>(
       }
       // Yjs has no event for an edit in what the same transaction adds.
       if (isYNode(yv) && event.adds(yv._item!)) {
-        receiveValue(yv, node, j);
+        receiveValue(yArray, j, yv);
       }
     });
     node.length = yItems.length;
@@ -392,11 +391,11 @@ export function bind<T>(
     }
     const yParent = yCopy.parent as YNode;
     receiveValue(
-      yCopy,
-      nodes.get(yParent)!,
+      yParent,
       yParent instanceof Y.Map
         ? yCopy._item!.parentSub!
         : syncedItems.get(yParent)!.indexOf(yCopy),
+      yCopy,
     );
   };
 
@@ -405,7 +404,8 @@ export function bind<T>(
     synced = snapshot(root) as AnyObject;
     if (synced !== base) {
       doc.transact((transaction) => {
-        ownTransaction = transaction;
+        // A `beforeTransaction` listener can have written in it already.
+        ownTransaction = transaction.changed.size ? undefined : transaction;
         send(yRoot, root, base);
       }, options.transactionOrigin);
     }
@@ -435,13 +435,12 @@ export function bind<T>(
         if (!isYNode(target) || target._item?.deleted) {
           continue;
         }
-        const node = nodes.get(target)!;
         if (hasOtherCopy(target)) {
           separate(target);
         } else if (target instanceof Y.Map) {
-          receiveMap(target, node, keys);
+          receiveMap(target, keys);
         } else {
-          receiveArray(target, node as unknown as unknown[], event);
+          receiveArray(target, event);
         }
       }
       synced = snapshot(root) as AnyObject;
@@ -450,8 +449,8 @@ export function bind<T>(
 
   batchAsWrite(() => {
     if (yRoot instanceof Y.Map) {
-      receiveMap(yRoot, root, yRoot.keys());
       link(yRoot, root);
+      receiveMap(yRoot, yRoot.keys());
       const snap = snapshot(root) as AnyObject;
       synced = {};
       yRoot.forEach((_, key) => {
@@ -465,7 +464,7 @@ export function bind<T>(
       const yItems = yRoot.toArray();
       const merged = yItems.map((yv) => {
         const plain = toPlain(yv);
-        return rest.length && isEqual(toItem(rest[0]), plain)
+        return rest.length && isEqual(toItem(rest[0], [root]), plain, [root])
           ? rest.shift()
           : plain;
       });

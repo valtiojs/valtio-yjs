@@ -252,4 +252,38 @@ describe('edits of an array by two clients', () => {
     expect(result).toHaveLength(2000);
     expect(result.filter((n) => n === 0)).toHaveLength(1996);
   });
+
+  it('insert at both ends of many repeated values', async () => {
+    const items = Array.from({ length: 1500 }, (_, i) => (i * i) % 7);
+    const result = await editBoth(
+      [...items],
+      (p) => {
+        p.unshift(10);
+        p.push(11);
+      },
+      (p) => {
+        p.unshift(20);
+        p.push(21);
+      },
+    );
+    expect(result).toEqual([10, 20, ...items, 11, 21]);
+  });
+
+  it('delete two of many repeated values and replace one between them', async () => {
+    const items = Array.from({ length: 1500 }, (_, i) => (i * i) % 7);
+    const result = await editBoth(
+      [...items],
+      (p) => {
+        p.splice(1300, 1);
+        p.splice(1, 1);
+      },
+      (p) => {
+        p[700] = 10;
+      },
+    );
+    items[700] = 10;
+    items.splice(1300, 1);
+    items.splice(1, 1);
+    expect(result).toEqual(items);
+  });
 });

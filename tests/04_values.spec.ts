@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { proxy, ref } from 'valtio/vanilla';
+import { proxy, ref, snapshot } from 'valtio/vanilla';
 import { proxyMap } from 'valtio/vanilla/utils';
 import { bind } from 'valtio-yjs';
 
@@ -318,6 +318,19 @@ describe('values that Yjs cannot store', () => {
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
+  it('stay in an object that Yjs replaces', () => {
+    const y = new Y.Doc().getMap<any>('map');
+    y.set('user', new Y.Map([['name', 'a']]));
+    const socket = ref({});
+    const map = proxyMap([['k', 1]]);
+    const p = proxy<State>({ user: { name: '', socket, map, old: 1 } });
+    bind(p, y);
+    expect(p.user).toEqual({ name: 'a', socket, map });
+    expect(p.user.socket).toBe(socket);
+    expect(p.user.map.get('k')).toBe(1);
+    expect(y.toJSON()).toEqual({ user: { name: 'a' } });
+  });
+
   it('are objects that contain themselves', async () => {
     const { p, y } = setup();
     const obj: State = { a: 1, arr: [0] };
@@ -460,6 +473,18 @@ describe('objects', () => {
     expect(p.nested.bad).toBe(undefined);
     expect(p.nested).toEqual({});
   });
+});
+
+it('throws for a state that is not a proxy of an object or an array', () => {
+  const y = new Y.Doc().getMap<any>('map');
+  y.set('n', 1);
+  const obj = {};
+  for (const state of [obj, snapshot(proxy({})), proxyMap(), ref({}), null]) {
+    expect(() => bind(state as State, y)).toThrow(
+      'bind() requires a proxy of an object or an array.',
+    );
+  }
+  expect(obj).toEqual({});
 });
 
 it('throws for a shared type of the other kind or without a document', () => {

@@ -1,6 +1,6 @@
 type Pair = [a: number, b: number];
 
-const MAX_TABLE_SIZE = 1_000_000;
+const MAX_STEPS = 1_000_000;
 
 // `pairs` are sorted by `a`. Finds the most of them whose `b` grows too.
 const findIncreasing = (pairs: Pair[]): Pair[] => {
@@ -57,27 +57,80 @@ const findUnmoved = (a: unknown[], b: unknown[]): Pair[] => {
   return pairs;
 };
 
-const findLongestCommon = (a: unknown[], b: unknown[]): Pair[] => {
-  const width = b.length + 1;
-  const lengths = new Uint32Array((a.length + 1) * width);
-  for (let i = a.length - 1; i >= 0; --i) {
-    for (let j = b.length - 1; j >= 0; --j) {
-      lengths[i * width + j] = Object.is(a[i], b[j])
-        ? lengths[(i + 1) * width + j + 1]! + 1
-        : Math.max(lengths[(i + 1) * width + j]!, lengths[i * width + j + 1]!);
+// The O(NP) algorithm of Wu, Manber, Myers and Miller. `a` isn't longer than `b`.
+// Its steps grow with the number of edits. Returns undefined if there are too many.
+const findLongestCommon = (a: unknown[], b: unknown[]): Pair[] | undefined => {
+  type Run = {
+    i: number;
+    j: number;
+    length: number;
+    previous: Run | undefined;
+  };
+  // For each diagonal `j - i`, the furthest `j` so far and the last run before it.
+  const ends = new Map<number, number>();
+  const runs = new Map<number, Run | undefined>();
+  const follow = (diagonal: number) => {
+    const fromLeft = (ends.get(diagonal - 1) ?? -1) + 1;
+    const fromAbove = ends.get(diagonal + 1) ?? -1;
+    const start = Math.max(fromLeft, fromAbove);
+    let end = start;
+    while (
+      end - diagonal < a.length &&
+      end < b.length &&
+      Object.is(a[end - diagonal], b[end])
+    ) {
+      ++end;
+    }
+    const previous = runs.get(diagonal + (fromLeft > fromAbove ? -1 : 1));
+    ends.set(diagonal, end);
+    runs.set(
+      diagonal,
+      end > start
+        ? { i: start - diagonal, j: start, length: end - start, previous }
+        : previous,
+    );
+  };
+  const last = b.length - a.length;
+  let steps = 0;
+  for (let p = 0; ends.get(last) !== b.length; ++p) {
+    steps += last + 2 * p + 1;
+    if (steps > MAX_STEPS) {
+      return undefined;
+    }
+    for (let diagonal = -p; diagonal < last; ++diagonal) {
+      follow(diagonal);
+    }
+    for (let diagonal = last + p; diagonal >= last; --diagonal) {
+      follow(diagonal);
     }
   }
   const pairs: Pair[] = [];
-  for (let i = 0, j = 0; i < a.length && j < b.length; ) {
-    if (Object.is(a[i], b[j])) {
-      pairs.push([i++, j++]);
-    } else if (lengths[(i + 1) * width + j]! >= lengths[i * width + j + 1]!) {
-      ++i;
-    } else {
-      ++j;
+  for (let run = runs.get(last); run; run = run.previous) {
+    for (let n = run.length - 1; n >= 0; --n) {
+      pairs.push([run.i + n, run.j + n]);
     }
   }
-  return pairs;
+  return pairs.reverse();
+};
+
+// Most of the items can be repeated ones.
+const matchRepeated = (a: unknown[], b: unknown[]): Pair[] => {
+  const getIndices = (items: unknown[], others: unknown[]) => {
+    const values = new Set(others);
+    return [...items.keys()].filter((i) => values.has(items[i]));
+  };
+  const aIndices = getIndices(a, b);
+  const bIndices = getIndices(b, a);
+  const aItems = aIndices.map((i) => a[i]);
+  const bItems = bIndices.map((j) => b[j]);
+  const pairs =
+    aItems.length <= bItems.length
+      ? findLongestCommon(aItems, bItems)
+      : findLongestCommon(bItems, aItems)?.map(([j, i]): Pair => [i, j]);
+  return (
+    pairs?.map(([i, j]): Pair => [aIndices[i]!, bIndices[j]!]) ??
+    findUnmoved(a, b)
+  );
 };
 
 // Pairs up equal items, in the order of both arrays.
@@ -100,24 +153,24 @@ export const matchItems = (a: unknown[], b: unknown[]): Pair[] => {
   for (let i = 0; i < start; ++i) {
     result.push([i, i]);
   }
-  const addPairs = (i0: number, i1: number, j0: number, j1: number) => {
-    if ((i1 - i0) * (j1 - j0) <= MAX_TABLE_SIZE) {
-      findLongestCommon(a.slice(i0, i1), b.slice(j0, j1)).forEach(([i, j]) =>
-        result.push([i0 + i, j0 + j]),
-      );
+  let aStart = start;
+  let bStart = start;
+  for (const [i, j] of [
+    ...findIncreasing(
+      findUniquePairs(a.slice(start, aEnd), b.slice(start, bEnd)),
+    ),
+    [aEnd - start, bEnd - start] as const,
+  ]) {
+    matchRepeated(
+      a.slice(aStart, start + i),
+      b.slice(bStart, start + j),
+    ).forEach((pair) => result.push([aStart + pair[0], bStart + pair[1]]));
+    if (start + i < aEnd) {
+      result.push([start + i, start + j]);
     }
-  };
-  let i0 = start;
-  let j0 = start;
-  for (const [i, j] of findIncreasing(
-    findUniquePairs(a.slice(start, aEnd), b.slice(start, bEnd)),
-  )) {
-    addPairs(i0, start + i, j0, start + j);
-    result.push([start + i, start + j]);
-    i0 = start + i + 1;
-    j0 = start + j + 1;
+    aStart = start + i + 1;
+    bStart = start + j + 1;
   }
-  addPairs(i0, aEnd, j0, bEnd);
   for (let i = aEnd, j = bEnd; i < a.length; ) {
     result.push([i++, j++]);
   }
