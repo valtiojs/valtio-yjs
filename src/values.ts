@@ -12,8 +12,14 @@ export type YNode = Y.Map<unknown> | Y.Array<unknown>;
 const isObject = (x: unknown): x is object =>
   typeof x === 'object' && x !== null;
 
+const isPlainObject = (x: unknown): x is AnyObject =>
+  isObject(x) && Object.getPrototypeOf(x) === Object.prototype;
+
 export const isYNode = (x: unknown): x is YNode =>
   x instanceof Y.Map || x instanceof Y.Array;
+
+export const hasOwn = (obj: object, key: string | number): boolean =>
+  Object.prototype.hasOwnProperty.call(obj, key);
 
 export const hasValue = (obj: object, key: string): boolean => {
   const desc = Reflect.getOwnPropertyDescriptor(obj, key);
@@ -72,10 +78,11 @@ export const toPlain = (yv: unknown): unknown => {
   if (Array.isArray(yv)) {
     return yv.map(toPlain);
   }
-  return isObject(yv) && Object.getPrototypeOf(yv) === Object.prototype
-    ? toPlainObject(Object.entries(yv))
-    : yv;
+  return isPlainObject(yv) ? toPlainObject(Object.entries(yv)) : yv;
 };
+
+const isGetter = (obj: object, key: string): boolean =>
+  hasOwn(obj, key) && !hasValue(obj, key);
 
 // `plain` is a result of `toPlain`.
 export const isEqual = (x: unknown, plain: unknown): boolean => {
@@ -96,17 +103,35 @@ export const isEqual = (x: unknown, plain: unknown): boolean => {
       plain.every((item, i) => isEqual(toItem(x[i]), item))
     );
   }
-  if (!isObject(plain) || Array.isArray(plain) || plain instanceof Uint8Array) {
+  if (!isPlainObject(plain)) {
     return false;
   }
   const keys = Object.keys(x).filter(
     (key) => hasValue(x, key) && isSupported(x[key]),
   );
+  const plainKeys = Object.keys(plain).filter((key) => !isGetter(x, key));
   return (
-    keys.length === Object.keys(plain).length &&
-    keys.every(
-      (key) =>
-        hasValue(plain, key) && isEqual(x[key], (plain as AnyObject)[key]),
-    )
+    keys.length === plainKeys.length &&
+    keys.every((key) => hasValue(plain, key) && isEqual(x[key], plain[key]))
   );
+};
+
+// Gives `plain` the class, the getters and the functions of the object `x` that
+// it replaces.
+export const keepUnsynced = (plain: unknown, x: unknown): unknown => {
+  if (!isPlainObject(plain) || !isNode(x) || Array.isArray(x)) {
+    return plain;
+  }
+  for (const key of Object.keys(x)) {
+    if (
+      isGetter(x, key) ||
+      (!hasOwn(plain, key) && typeof x[key] === 'function')
+    ) {
+      const desc = Reflect.getOwnPropertyDescriptor(x, key)!;
+      Object.defineProperty(plain, key, desc);
+    } else if (hasOwn(plain, key)) {
+      plain[key] = keepUnsynced(plain[key], x[key]);
+    }
+  }
+  return Object.setPrototypeOf(plain, Object.getPrototypeOf(x));
 };

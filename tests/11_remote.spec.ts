@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { proxy, subscribe } from 'valtio/vanilla';
+import { proxy, ref, subscribe } from 'valtio/vanilla';
 import { bind } from 'valtio-yjs';
 
 type State = Record<string, any>;
@@ -99,6 +99,23 @@ describe('an update from another client', () => {
     expect(y1.toJSON()).toEqual({ n: 4, double: 8 });
   });
 
+  it('wins over an earlier write to the same key', async () => {
+    const { p1, y1 } = setup({ a: 1, b: 1, c: 1, d: 1 });
+    p1.a = 2;
+    delete p1.b;
+    p1.c = 2;
+    p1.d = 2;
+    y1.doc!.transact(() => {
+      y1.set('a', 3);
+      y1.set('b', new Y.Map([['x', 1]]));
+      y1.delete('c');
+    });
+    p1.e = 1;
+    await flush();
+    expect(p1).toEqual({ a: 3, b: { x: 1 }, d: 2, e: 1 });
+    expect(y1.toJSON()).toEqual(p1);
+  });
+
   it('wins over an edit in an object that it replaces', async () => {
     const { p1, y1, y2, pull } = setup({ user: { name: 'a', n: 0 }, item: {} });
     y2.set('user', new Y.Map([['name', 'b']]));
@@ -133,13 +150,66 @@ describe('bind', () => {
     bind(p.list, y.get('list'));
     p.list.push('b', { n: 1 });
     p.list[2].n = 2;
+    p.value = 1;
     await flush();
+    expect(y.toJSON()).toEqual({ list: ['a', 'b', { n: 2 }], value: 1 });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    p.value = ref({});
+    await flush();
+    warn.mockRestore();
     expect(y.toJSON()).toEqual({ list: ['a', 'b', { n: 2 }] });
+    expect(p.value).toEqual({});
+    delete p.value;
     unbind();
     p.list.shift();
     await flush();
     expect(y.toJSON()).toEqual({ list: ['b', { n: 2 }] });
     expect(p).toEqual(y.toJSON());
+  });
+
+  it('can be called twice for a state with an object in two places', async () => {
+    const doc = new Y.Doc();
+    const y = doc.getMap<any>('map');
+    const p = proxy<State>({ items: [{ n: 1 }] });
+    bind(p, y);
+    bind(p, y);
+    p.selected = p.items[0];
+    await flush();
+    const callback = vi.fn();
+    doc.on('update', callback);
+    y.get('items').get(0).set('n', 2);
+    await flush();
+    expect(p).toEqual({ items: [{ n: 2 }], selected: { n: 1 } });
+    expect(callback).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops when an observer throws', () => {
+    const { p1, y1, unbind } = setup({ n: 0 });
+    y1.observe(() => {
+      throw new Error('observer');
+    });
+    p1.n = 1;
+    expect(unbind).toThrow('observer');
+    expect(() => y1.set('n', 2)).toThrow('observer');
+    expect(p1.n).toBe(1);
+  });
+
+  it('can be called in a transaction', () => {
+    const doc = new Y.Doc();
+    const y = doc.getMap<any>('map');
+    const p = proxy<State>({ list: [] });
+    doc.transact(() => {
+      bind(p, y);
+      y.get('list').push([1]);
+      y.set('n', 1);
+    });
+    expect(p).toEqual({ list: [1], n: 1 });
+    const p2 = proxy<any>([{ n: 1 }]);
+    doc.transact(() => {
+      bind(p2, doc.getArray('arr'));
+      doc.getArray<Y.Map<number>>('arr').get(0).set('n', 2);
+    });
+    expect(p2).toEqual([{ n: 2 }]);
   });
 
   it('adds nothing when an array is bound again', () => {

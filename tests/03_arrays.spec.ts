@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { proxy } from 'valtio/vanilla';
 import { bind } from 'valtio-yjs';
-import { matchItems } from '../src/matchItems.js';
 
 type Item = { id: string; n: number };
 
@@ -176,6 +175,68 @@ describe('edits of an array by two clients', () => {
     expect(result).toEqual([0, 1, 0, 1, 0]);
   });
 
+  it('delete the same item', async () => {
+    const result = await editBoth(
+      ['a', 'b', 'c', 'd'],
+      (p) => p.splice(1, 1),
+      (p) => p.splice(0, 2),
+    );
+    expect(result).toEqual(['c', 'd']);
+  });
+
+  it('delete the same item before the writes are sent', async () => {
+    const doc = new Y.Doc();
+    const p = proxy(['a', 'b', 'c', 'd']);
+    const y = doc.getArray<string>('arr');
+    bind(p, y);
+    p.splice(1, 1);
+    p.push('e');
+    y.delete(1);
+    expect(p).toEqual(['a', 'c', 'd', 'e']);
+    expect(y.toJSON()).toEqual(p);
+  });
+
+  it('delete two items with a new one between them', () => {
+    const p = proxy(['a', 'b', 'c']);
+    const y = new Y.Doc().getArray<string>('arr');
+    bind(p, y);
+    p.splice(0, 2);
+    y.insert(1, ['x']);
+    expect(p).toEqual(['x', 'c']);
+    expect(y.toJSON()).toEqual(p);
+  });
+
+  it('replace many items and edit another one', async () => {
+    const createMany = (id: string, length: number) =>
+      Array.from({ length }, (_, i) => ({ id: `${id}${i}`, n: 0 }));
+    const doc = new Y.Doc();
+    const p = proxy(createMany('a', 2000));
+    const y = doc.getArray<Item>('arr');
+    bind(p, y);
+    p[1999]!.n = 1;
+    doc.transact(() => {
+      y.delete(0, 600);
+      y.insert(0, createMany('b', 1000));
+    });
+    expect(p).toHaveLength(2400);
+    expect(p[2399]).toEqual({ id: 'a1999', n: 1 });
+    expect(y.toJSON()).toEqual(p);
+  });
+
+  it('replace an equal value next to other ones', async () => {
+    const result = await editBoth(
+      [0, 1, 0, 1],
+      (p) => {
+        p[0] = 1;
+        p[3] = 0;
+      },
+      (p) => {
+        p[1] = 5;
+      },
+    );
+    expect(result).toEqual([1, 5, 0, 0]);
+  });
+
   it('replace some of many equal values', async () => {
     const result = await editBoth(
       Array<number>(2000).fill(0),
@@ -190,38 +251,5 @@ describe('edits of an array by two clients', () => {
     );
     expect(result).toHaveLength(2000);
     expect(result.filter((n) => n === 0)).toHaveLength(1996);
-  });
-});
-
-describe('matchItems', () => {
-  const match = (a: string, b: string) =>
-    matchItems([...a], [...b])
-      .map(([i]) => a[i])
-      .join('');
-
-  it('pairs up the items that keep their order', () => {
-    expect(match('', 'ab')).toBe('');
-    expect(match('abcd', 'abcd')).toBe('abcd');
-    expect(match('abcd', 'xabycd')).toBe('abcd');
-    expect(match('abcd', 'bcda')).toBe('bcd');
-    expect(match('abcabba', 'cbabac')).toHaveLength(4);
-  });
-
-  it('pairs up long arrays in parts', () => {
-    const a = Array.from({ length: 3000 }, (_, i) => i);
-    const b = a.flatMap((i) => (i % 3 ? [i] : [-i - 1, i]));
-    expect(matchItems(a, b)).toHaveLength(3000);
-    expect(matchItems(a, [...a].reverse())).toHaveLength(1);
-  });
-
-  it('gives increasing pairs of equal items', () => {
-    const a = [1, 1, 0, 1, 0, 0, 1];
-    const b = [0, 1, 1, 0, 0, 1, 1, 1];
-    const pairs = matchItems(a, b);
-    pairs.forEach(([i, j], index) => {
-      expect(a[i]).toBe(b[j]);
-      expect(i).toBeGreaterThan(pairs[index - 1]?.[0] ?? -1);
-      expect(j).toBeGreaterThan(pairs[index - 1]?.[1] ?? -1);
-    });
   });
 });

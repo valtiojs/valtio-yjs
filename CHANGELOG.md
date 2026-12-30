@@ -10,14 +10,14 @@
 
 ### Changed
 
-- **Breaking:** require valtio v3
-- **Breaking:** getters are no longer synced
+- **Breaking:** require valtio v3, which is ESM only. `require('valtio-yjs')` works in the versions of Node.js that valtio v3 supports
+- **Breaking:** the getters of objects are no longer synced
 - **Breaking:** `bind` throws for an array with a `Y.Map` or an object with a `Y.Array`, instead of warning, and for a shared type that isn't in a `Y.Doc`
 - An array item that is `null`, or that Yjs can't store, is `null` in the `Y.Array`, instead of missing
 - A value that Yjs can't store no longer keeps the object around it from being synced, and a key that gets one is deleted from the `Y.Map`
 - A key assigned `undefined` is always in the `Y.Map`
-- A nested object keeps its getters and functions when it is replaced by a `Y.Map` of the document
-- An object that is in the state twice becomes two objects when another client changes one of them
+- An object that is replaced by one from Yjs gives it its class, getters and functions
+- An object that is in the state twice becomes two objects when one of them changes in Yjs
 - A Yjs transaction notifies the subscribers of the state once
 - Unbinding sends the writes that weren't sent yet, instead of dropping them
 
