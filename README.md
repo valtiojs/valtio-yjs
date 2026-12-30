@@ -25,9 +25,14 @@ We encourage developers to try it in non-trivial apps, and find bugs.
 
 ## Install
 
-```bash
-yarn add valtio-yjs valtio yjs
-```
+The version to install depends on your version of Valtio:
+
+| Valtio | valtio-yjs | Install                                   |
+| ------ | ---------- | ----------------------------------------- |
+| v3     | 0.8        | `npm install valtio valtio-yjs yjs`       |
+| v2     | 0.7        | `npm install valtio@2 valtio-yjs@0.7 yjs` |
+
+This README is for 0.8. For 0.7, see [its README](https://github.com/valtiojs/valtio-yjs/blob/v0.7.1/README.md). The [change log](./CHANGELOG.md) lists what changed.
 
 ## How to use it
 
@@ -66,6 +71,41 @@ state.arr.push(4);
 // unbind them by calling the result
 unbind();
 ```
+
+`bind` takes an object with a `Y.Map`, or an array with a `Y.Array`. The proxy can come from `proxy` of `valtio`, with or without enhancers, or from [valtio-reactive](https://github.com/valtiojs/valtio-reactive).
+
+If both sides have data when you bind them:
+
+- **Object:** the values of the `Y.Map` replace those of the object, and the other keys of the object are added to the `Y.Map`.
+- **Array:** the items of the `Y.Array` come first, and the items of the array that differ follow.
+
+### When changes are sent
+
+The writes to the proxy are sent in a microtask, all in one Yjs transaction. To set its origin, such as for a `Y.UndoManager`, use the third argument of `bind`:
+
+```js
+bind(state, ymap, { transactionOrigin: 'my-app' });
+```
+
+A Yjs transaction, such as an update from another client, is applied to the proxy at once, in one `batch`.
+
+### Values
+
+- Objects become a `Y.Map` and arrays a `Y.Array`. Strings, numbers, booleans, `null` and `Uint8Array` are stored as they are.
+- Getters aren't synced. Each client computes its own.
+- Values that Yjs can't store, such as functions, `ref` objects, a `bigint`, a `Date`, a `proxyMap` or a `proxySet`, aren't synced either, which warns in development. Other clients see `null` in place of such an array item, and no key in an object.
+- `undefined` is synced in an object. In an array, other clients see `null`.
+- A `Y.Text` in the `Y.Map` or `Y.Array` is a string in the state. Edit it with Yjs, since writing the string in the state replaces the `Y.Text`.
+- Subdocuments (a `Y.Doc` in the `Y.Map` or `Y.Array`) aren't supported.
+
+### Edits at the same time
+
+`bind` compares the state with what it was when it was last synced, and sends what differs. If two clients edit different keys or items, both edits stay. A few cases to know:
+
+- **Change an array in place**, such as with `push` and `splice`. An assignment such as `state.arr = state.arr.filter(fn)` replaces the whole array, so what others change in it at the same time is lost. The same goes for replacing an object instead of changing its keys.
+- **Moving an item** deletes it and inserts it again, since Yjs has no move. What another client changes in the item at the same time is lost, and if two clients move it, it is there twice.
+- **When two neighbouring items are swapped**, `bind` can't tell which one you moved, so either of them can be the one that is inserted again. Among equal strings or numbers in an array, it can't tell which one changed.
+- **An object that is in the state twice** is two objects in Yjs. If another client changes one of them, the two no longer match, so keep an id in one place instead.
 
 ## Demos
 

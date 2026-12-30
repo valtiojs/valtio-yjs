@@ -238,7 +238,7 @@ describe('issue #56', () => {
     const doc = new Y.Doc();
     const p = proxy({ a: { b: 1, c: 2 } });
     const sub = vi.fn();
-    subscribe(p, sub, true);
+    subscribe(p, sub);
     bind(p, doc.getMap());
     p.a = { b: 10, c: 20 };
     await Promise.resolve();
