@@ -158,6 +158,14 @@ describe('values that Yjs can store', () => {
     expect(y.get('obj')).toBeInstanceOf(Y.Map);
   });
 
+  it('sends an item that fills a hole of a plain array in Yjs', async () => {
+    const { p, y } = setup();
+    y.set('items', new Array(1));
+    p.items[0] = 42;
+    await Promise.resolve();
+    expect(y.toJSON()).toEqual({ items: [42] });
+  });
+
   it('keeps a plain object in Yjs when an equal one replaces it', async () => {
     const { p, y } = setup();
     const item = { n: 1 };

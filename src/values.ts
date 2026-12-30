@@ -85,7 +85,8 @@ export const toPlain = (yv: unknown): unknown => {
     return new Uint8Array(yv);
   }
   if (Array.isArray(yv)) {
-    return yv.map(toPlain);
+    // Not `map`, since it keeps a hole, which Yjs sends as `undefined`.
+    return Array.from(yv, toPlain);
   }
   return isPlainObject(yv) ? toPlainObject(Object.entries(yv)) : yv;
 };

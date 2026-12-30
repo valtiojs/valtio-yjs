@@ -72,7 +72,7 @@ state.arr.push(4);
 unbind();
 ```
 
-`bind` takes an object with a `Y.Map`, or an array with a `Y.Array`. The `Y.Map` or `Y.Array` must be in a `Y.Doc`. The proxy can come from `proxy` of `valtio`, with or without enhancers, or from [valtio-reactive](https://github.com/valtiojs/valtio-reactive).
+`bind` takes an object with a `Y.Map`, or an array with a `Y.Array`. The `Y.Map` or `Y.Array` must be in a `Y.Doc`. If it is deleted from the one that it is in, the state keeps its values, but nothing is synced anymore. The proxy can come from `proxy` of `valtio`, with or without enhancers, or from [valtio-reactive](https://github.com/valtiojs/valtio-reactive).
 
 If both sides have data when you bind them:
 

@@ -37,8 +37,9 @@ type Options = {
 // Stands for an item that another client deleted, so it equals no item.
 const deleted = Symbol();
 
-// The snapshot of the state that any `bind` synced last with each array.
-const syncedSnapshots = new WeakMap<Y.Array<unknown>, object>();
+// Has the snapshot of the state that any `bind` synced last with each array, in a
+// `WeakSet` since the document can live longer than the state.
+const syncedSnapshots = new WeakMap<Y.Array<unknown>, WeakSet<object>>();
 
 const warnUnsupported = (value: unknown) => {
   if (process.env.NODE_ENV !== 'production') {
@@ -267,13 +268,13 @@ export function bind<T>(
     const ancestors = getAncestors(yArray);
     // Another `bind` of the same state can have sent the changes already.
     if (
-      syncedSnapshots.get(yArray) === next &&
+      syncedSnapshots.get(yArray)?.has(next) &&
       isEqual(node, toPlain(yArray), ancestors)
     ) {
       link(yArray, node);
       return;
     }
-    syncedSnapshots.set(yArray, next);
+    syncedSnapshots.set(yArray, new WeakSet([next]));
     const lastYItems = syncedItems.get(yArray)!;
     const yItems = yArray.toArray();
     const yIndices = new Map(matchItems(lastYItems, yItems));
@@ -521,7 +522,7 @@ export function bind<T>(
         ) {
           const node = nodes.get(yNode);
           if (yNode instanceof Y.Array && node) {
-            syncedSnapshots.set(yNode, snapshot(node));
+            syncedSnapshots.set(yNode, new WeakSet([snapshot(node)]));
           }
         }
       }

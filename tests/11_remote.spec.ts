@@ -1,8 +1,11 @@
+/// <reference lib="es2021.weakref" />
 /* eslint @typescript-eslint/no-explicit-any: "off" */
 
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { proxy, ref, subscribe } from 'valtio/vanilla';
+import { proxy, ref, snapshot, subscribe } from 'valtio/vanilla';
 import { bind } from 'valtio-yjs';
 
 type State = Record<string, any>;
@@ -278,6 +281,21 @@ describe('bind', () => {
     unbind();
     expect(p).toEqual(['d', 'a', 'b', 'c']);
     expect(y.toJSON()).toEqual({});
+  });
+
+  it('does not keep the last snapshot after it is unbound', async () => {
+    const y = new Y.Doc().getArray<number>('array');
+    const bindOnce = () => {
+      const p = proxy([1]);
+      bind(p, y)();
+      return new WeakRef(snapshot(p));
+    };
+    const snap = bindOnce();
+    await flush();
+    setFlagsFromString('--expose-gc');
+    runInNewContext('gc')();
+    expect(snap.deref()).toBe(undefined);
+    expect(y.toArray()).toEqual([1]);
   });
 
   it('stops when an observer throws', () => {
