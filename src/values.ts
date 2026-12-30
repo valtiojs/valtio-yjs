@@ -141,8 +141,7 @@ export const isEqual = (
   );
 };
 
-// Gives `plain` the class and the getters of the object `x` that it replaces, and
-// the values of `x` that Yjs can't store.
+// Yjs has no class, no getters and no functions, so only the state has them.
 export const keepUnsynced = (
   plain: unknown,
   x: unknown,

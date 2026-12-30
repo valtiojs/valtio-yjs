@@ -236,6 +236,16 @@ describe('edits of an array by two clients', () => {
     expect(y.toJSON()).toEqual(p);
   });
 
+  it('replace an item that is deleted before the writes are sent', () => {
+    const p = proxy<{ n?: number }[]>([{ n: 1 }]);
+    const y = new Y.Doc().getArray<{ n?: number }>('arr');
+    bind(p, y);
+    p[0] = {};
+    y.delete(0);
+    expect(p).toEqual([{}]);
+    expect(y.toJSON()).toEqual(p);
+  });
+
   it('delete two items with a new one between them', () => {
     const p = proxy(['a', 'b', 'c']);
     const y = new Y.Doc().getArray<string>('arr');

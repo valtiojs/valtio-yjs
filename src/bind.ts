@@ -172,6 +172,13 @@ export function bind<T>(
     }
   };
 
+  const setSyncedEntry = (yMap: Y.Map<unknown>, key: string) => {
+    const item = yMap._map.get(key);
+    if (item) {
+      syncedEntries.set(item, item.deleted);
+    }
+  };
+
   const isLinked = (yv: unknown, value: unknown) =>
     isNode(value) && nodes.get(yv as object) === value;
 
@@ -247,10 +254,7 @@ export function bind<T>(
         }
         link(yMap.get(key), value);
       }
-      const item = yMap._map.get(key);
-      if (item) {
-        syncedEntries.set(item, item.deleted);
-      }
+      setSyncedEntry(yMap, key);
     }
   };
 
@@ -271,6 +275,8 @@ export function bind<T>(
     }
     syncedSnapshots.set(yArray, next);
     const lastYItems = syncedItems.get(yArray)!;
+    const yItems = yArray.toArray();
+    const yIndices = new Map(matchItems(lastYItems, yItems));
     const lastItems = [...base];
     const lastKeys = lastItems.map(toItemKey);
     const nextKeys = Array.from(next, toItemKey);
@@ -288,6 +294,7 @@ export function bind<T>(
       const i = [j, j + base.length - next.length].find(
         (index) =>
           isNode(lastItems[index]) &&
+          yIndices.has(index) &&
           !nextKeySet.has(lastKeys[index]) &&
           isEqual(value, toPlain(lastYItems[index]), ancestors),
       );
@@ -297,10 +304,7 @@ export function bind<T>(
         link(lastYItems[i], value);
       }
     });
-    const yItems = yArray.toArray();
-    const matchedYItems = matchItems(lastYItems, yItems);
     const matchedItems = matchItems(lastKeys, nextKeys);
-    const yIndices = new Map(matchedYItems);
     // Has no index for an item that another client deleted.
     const nextYIndices: (number | undefined)[] = [];
     const added: number[] = [];
@@ -387,6 +391,7 @@ export function bind<T>(
   const receiveMap = (yMap: Y.Map<unknown>, keys: Iterable<string>) => {
     const node = nodes.get(yMap)!;
     for (const key of keys) {
+      setSyncedEntry(yMap, key);
       if (isGetter(node, key)) {
         continue;
       }
@@ -450,7 +455,8 @@ export function bind<T>(
 
   const sendAll = (changes: typeof incomingChanges = new Map()) => {
     incomingChanges = changes;
-    if (snapshot(root) !== synced) {
+    // Yjs throws for two inserts in a deleted array.
+    if (snapshot(root) !== synced && !yRoot._item?.deleted) {
       doc.transact((transaction) => {
         // A `beforeTransaction` listener can have written in it already.
         ownTransaction = transaction.changed.size ? undefined : transaction;

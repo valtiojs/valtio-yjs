@@ -159,6 +159,25 @@ describe('an update from another client', () => {
     expect(y1.toJSON()).toEqual(p1);
   });
 
+  it('loses to a write of a subscriber that has seen it', () => {
+    const { p1, y1 } = setup({ n: 0 });
+    y1.observe(() => {
+      if (y1.get('n') > 10) {
+        y1.set('n', 10);
+      }
+    });
+    let isDone = false;
+    subscribe(p1, () => {
+      if (p1.n === 10 && !isDone) {
+        isDone = true;
+        p1.n = 9;
+      }
+    });
+    y1.set('n', 50);
+    expect(p1).toEqual({ n: 9 });
+    expect(y1.toJSON()).toEqual(p1);
+  });
+
   it('wins over an edit in an object that it replaces', async () => {
     const { p1, y1, y2, pull } = setup({ user: { name: 'a', n: 0 }, item: {} });
     y2.set('user', new Y.Map([['name', 'b']]));
@@ -245,6 +264,20 @@ describe('bind', () => {
     unbind();
     bind(p, y);
     expect(p.child.parent).toBe(p);
+  });
+
+  it('keeps the state when its shared type is deleted', async () => {
+    const doc = new Y.Doc();
+    const y = doc.getMap<any>('map');
+    y.set('list', Y.Array.from(['a']));
+    const p = proxy<any>([]);
+    const unbind = bind(p, y.get('list'));
+    y.delete('list');
+    p.push('b', 'c');
+    p.unshift('d');
+    unbind();
+    expect(p).toEqual(['d', 'a', 'b', 'c']);
+    expect(y.toJSON()).toEqual({});
   });
 
   it('stops when an observer throws', () => {
