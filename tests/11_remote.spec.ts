@@ -323,6 +323,22 @@ describe('bind', () => {
     expect(p1.n).toBe(1);
   });
 
+  it('stops when an observer throws for its first transaction', async () => {
+    const y = new Y.Doc().getMap<number>('map');
+    const observer = () => {
+      throw new Error('observer');
+    };
+    y.observe(observer);
+    const p = proxy<Record<string, number>>({ n: 0 });
+    expect(() => bind(p, y)).toThrow('observer');
+    y.unobserve(observer);
+    p.n = 1;
+    await flush();
+    y.set('m', 2);
+    expect(p).toEqual({ n: 1 });
+    expect(y.toJSON()).toEqual({ n: 0, m: 2 });
+  });
+
   it('can be called in a transaction', () => {
     const doc = new Y.Doc();
     const y = doc.getMap<any>('map');

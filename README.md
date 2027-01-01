@@ -101,7 +101,7 @@ In a callback of `subscribe` or in an `effect` of valtio-reactive, write to the 
 
 - Objects become a `Y.Map` and arrays a `Y.Array`. Strings, numbers, booleans, `null` and `Uint8Array` are stored as they are. To change a `Uint8Array`, replace it, since a write to its bytes isn't seen.
 - The getters of an object aren't synced. Each client computes its own, with the getters of its own state. An object that Yjs adds to the state later is a plain one without them, such as one that another client assigned to a key, or one that an undo brings back. So have getters only in objects that aren't replaced.
-- Values that Yjs can't store, such as functions, `ref` objects, a `Date`, a `proxyMap` or a `proxySet`, aren't synced either, which warns in development. The same goes for an object inside itself. Other clients see `null` in place of such an array item, and no key in an object.
+- Values that Yjs can't store, such as functions, `ref` objects, a `Date`, a `proxyMap`, a `proxySet` or an instance of another iterable class, aren't synced either, which warns in development. The same goes for an object inside itself. Other clients see `null` in place of such an array item, and no key in an object.
 - `undefined` and a `bigint` that fits in a signed 64-bit integer are synced in an object. In an array, other clients see `null`.
 - A `Y.Text` in the `Y.Map` or `Y.Array` is a string in the state. Edit it with Yjs, since writing the string in the state replaces the `Y.Text`. The same goes for moving an array item that has one.
 - A plain object or array that other code stored in Yjs becomes a `Y.Map` or a `Y.Array` when you edit it in the state. Don't have it in the state twice, since `bind` can't separate it as described below.

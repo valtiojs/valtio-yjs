@@ -623,15 +623,25 @@ export function bind<T>(
       }
     });
   });
-  sendAll();
+
+  const stop = () => {
+    isBound = false;
+    unsubscribe();
+    yRoot.unobserveDeep(receiveEvents);
+  };
+  try {
+    sendAll();
+  } catch (error) {
+    // An observer can throw, and the caller gets no function that stops it.
+    stop();
+    throw error;
+  }
   // It can be the transaction of the caller, which can write more in it.
   ownTransaction = undefined;
 
   return () => {
     if (isBound) {
-      isBound = false;
-      unsubscribe();
-      yRoot.unobserveDeep(receiveEvents);
+      stop();
       sendAll();
     }
   };
