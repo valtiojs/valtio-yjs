@@ -139,26 +139,31 @@ export function bind<T>(
   let ownTransaction: Y.Transaction | undefined;
   let incomingChanges: ReadonlyMap<unknown, Change>;
 
+  const setNode = (yNode: YNode, node: AnyObject) => {
+    if (nodes.get(yNode) === node) {
+      return;
+    }
+    nodes.set(yNode, node);
+    const copies = yNodes.get(node) ?? new Set();
+    yNodes.set(node, copies.add(yNode));
+    // An object that moves leaves a deleted one behind each time, so two are checked.
+    let checks = 0;
+    for (const other of copies) {
+      if (++checks > 2) {
+        break;
+      }
+      copies.delete(other);
+      if (!other._item?.deleted) {
+        copies.add(other);
+      }
+    }
+  };
+
   const link = (yv: unknown, value: unknown) => {
     if (!isYNode(yv) || !isNode(value)) {
       return;
     }
-    if (nodes.get(yv) !== value) {
-      nodes.set(yv, value);
-      const copies = yNodes.get(value) ?? new Set();
-      yNodes.set(value, copies.add(yv));
-      // An object that moves leaves a deleted one behind each time, so two are checked.
-      let checks = 0;
-      for (const other of copies) {
-        if (++checks > 2) {
-          break;
-        }
-        copies.delete(other);
-        if (!other._item?.deleted) {
-          copies.add(other);
-        }
-      }
-    }
+    setNode(yv, value);
     if (yv instanceof Y.Map) {
       yv._map.forEach((item) => syncedEntries.set(item, item.deleted));
       yv.forEach((child, key) => {
@@ -171,6 +176,43 @@ export function bind<T>(
       yItems.forEach((child, i) => link(child, value[i]));
       syncedItems.set(yv, yItems);
     }
+  };
+
+  // For a `value` that is equal to what `yv` was at the last sync.
+  const relink = (yv: unknown, value: unknown) => {
+    if (!isYNode(yv) || !isNode(value)) {
+      return;
+    }
+    setNode(yv, value);
+    if (yv instanceof Y.Map) {
+      yv.forEach((child, key) => {
+        // Another client can have added it since then.
+        if (nodes.has(child as object)) {
+          relink(child, value[key]);
+        }
+      });
+    } else {
+      syncedItems.get(yv)!.forEach((child, i) => relink(child, value[i]));
+    }
+  };
+
+  const linkEqual = (
+    yv: unknown,
+    value: unknown,
+    base: unknown,
+    ancestors: readonly unknown[],
+  ) => {
+    // Another client can have changed or deleted `yv` since the last sync.
+    if (incomingChanges.size && isEqual(value, base, ancestors)) {
+      relink(yv, value);
+      return true;
+    }
+    const isDeleted = isYNode(yv) && yv._item?.deleted;
+    if (!isDeleted && isEqual(value, toPlain(yv), ancestors)) {
+      link(yv, value);
+      return true;
+    }
+    return false;
   };
 
   const setSyncedEntry = (yMap: Y.Map<unknown>, key: string) => {
@@ -250,10 +292,10 @@ export function bind<T>(
           yMap.delete(key);
         }
       } else {
-        if (!yMap.has(key) || !isEqual(value, toPlain(yv), ancestors)) {
+        if (!yMap.has(key) || !linkEqual(yv, value, base[key], ancestors)) {
           yMap.set(key, toYValue(value, ancestors));
+          link(yMap.get(key), value);
         }
-        link(yMap.get(key), value);
       }
       setSyncedEntry(yMap, key);
     }
@@ -295,14 +337,12 @@ export function bind<T>(
       const i = [j, j + base.length - next.length].find(
         (index) =>
           isNode(lastItems[index]) &&
-          yIndices.has(index) &&
           !nextKeySet.has(lastKeys[index]) &&
-          isEqual(value, toPlain(lastYItems[index]), ancestors),
+          linkEqual(lastYItems[index], value, lastItems[index], ancestors),
       );
       if (i !== undefined) {
         lastItems[i] = next[j];
         lastKeys[i] = key;
-        link(lastYItems[i], value);
       }
     });
     const matchedItems = matchItems(lastKeys, nextKeys);

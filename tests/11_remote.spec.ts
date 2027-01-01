@@ -162,6 +162,20 @@ describe('an update from another client', () => {
     expect(y1.toJSON()).toEqual(p1);
   });
 
+  it('keeps the edits in an object that an equal one replaces', () => {
+    const create = () => ({ n: 0, list: ['a'], tags: ['b'] });
+    const { doc1, p1, y1 } = setup({ child: create() });
+    p1.child = create();
+    const { child } = p1;
+    doc1.transact(() => {
+      y1.get('child').get('list').insert(0, ['c']);
+      y1.get('child').set('tags', Y.Array.from(['d']));
+    });
+    expect(p1).toEqual({ child: { n: 0, list: ['c', 'a'], tags: ['d'] } });
+    expect(p1.child).toBe(child);
+    expect(y1.toJSON()).toEqual(p1);
+  });
+
   it('loses to a write of a subscriber that has seen it', () => {
     const { p1, y1 } = setup({ n: 0 });
     y1.observe(() => {

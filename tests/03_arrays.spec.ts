@@ -256,6 +256,31 @@ describe('edits of an array by two clients', () => {
     expect(y.toJSON()).toEqual(p);
   });
 
+  it('replace an item with an equal one that is edited before the writes are sent', () => {
+    const create = () => [
+      { n: 0, list: [{ n: 0 }] },
+      { n: 0, list: [] },
+    ];
+    const p = proxy<{ n: number; list: Pick<Item, 'n'>[] }[]>(create());
+    const doc = new Y.Doc();
+    const y = doc.getArray<(typeof p)[number]>('arr');
+    bind(p, y);
+    const yItem = y.get(0) as unknown as Y.Map<unknown>;
+    const yList = yItem.get('list') as Y.Array<unknown>;
+    p.splice(0, 2, ...create());
+    const item = p[0]!;
+    doc.transact(() => {
+      yItem.set('n', 1);
+      (yList.get(0) as Y.Map<unknown>).set('n', 2);
+      yList.insert(0, [{ n: 3 }]);
+      y.delete(1);
+    });
+    expect(p).toEqual([{ n: 1, list: [{ n: 3 }, { n: 2 }] }]);
+    expect(p[0]).toBe(item);
+    expect(y.toJSON()).toEqual(p);
+    expect(y.get(0)).toBe(yItem);
+  });
+
   it('insert after an item that is deleted before the writes are sent', () => {
     const doc = new Y.Doc();
     const p = proxy(['a', 'b', 'c']);
