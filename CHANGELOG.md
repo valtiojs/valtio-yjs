@@ -11,6 +11,7 @@
 ### Changed
 
 - **Breaking:** require valtio v3, which is ESM only. `require('valtio-yjs')` works in the versions of Node.js that valtio v3 supports
+- `yjs` is a peer dependency again, as it was before 0.6.0
 - **Breaking:** the getters of objects are no longer synced
 - **Breaking:** `bind` throws for an array with a `Y.Map` or an object with a `Y.Array`, instead of warning. It also throws for a shared type that isn't in a `Y.Doc`, and for a state that isn't a proxy of an object or an array, such as a `proxyMap`
 - An array item that is `null`, or that Yjs can't store, is `null` in the `Y.Array`, instead of missing
