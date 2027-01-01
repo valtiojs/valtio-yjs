@@ -158,6 +158,23 @@ describe('values that Yjs can store', () => {
     expect(y.get('obj')).toBeInstanceOf(Y.Map);
   });
 
+  it('shares no object in a plain object with Yjs', async () => {
+    class Counter {
+      n = 1;
+    }
+    const { p, y } = setup();
+    const dictionary = Object.assign(Object.create(null), { n: 1 });
+    const counter = new Counter();
+    y.set('obj', { dictionary, counter });
+    p.obj.dictionary.n = 2;
+    p.obj.counter.n = 2;
+    expect([dictionary.n, counter.n]).toEqual([1, 1]);
+    await Promise.resolve();
+    expect(y.toJSON()).toEqual({
+      obj: { dictionary: { n: 2 }, counter: { n: 2 } },
+    });
+  });
+
   it('sends an item that fills a hole of a plain array in Yjs', async () => {
     const { p, y } = setup();
     y.set('items', new Array(1));

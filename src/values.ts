@@ -66,7 +66,8 @@ const toPlainObject = (entries: Iterable<[string, unknown]>): AnyObject => {
   return result;
 };
 
-// Copies all objects, since Yjs returns those that it stores.
+// Copies all objects, since Yjs returns those that it stores. Other clients get them
+// without their class.
 export const toPlain = (yv: unknown): unknown => {
   if (yv instanceof Y.Map) {
     return toPlainObject(yv.entries());
@@ -88,7 +89,7 @@ export const toPlain = (yv: unknown): unknown => {
     // Not `map`, since it keeps a hole, which Yjs sends as `undefined`.
     return Array.from(yv, toPlain);
   }
-  return isPlainObject(yv) ? toPlainObject(Object.entries(yv)) : yv;
+  return isObject(yv) ? toPlainObject(Object.entries(yv)) : yv;
 };
 
 // A class has its getters in its prototype.
