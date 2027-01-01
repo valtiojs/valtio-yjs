@@ -319,6 +319,13 @@ export function bind<T>(
       [base.length, next.length] as const,
     ]) {
       if (nextStart < nextEnd) {
+        const followingIndex =
+          baseStart < base.length ? yIndices.get(baseStart) : yItems.length;
+        // Another client can have deleted the item before, and inserted others
+        // where it was.
+        if (followingIndex !== undefined) {
+          insertIndex = followingIndex + shift;
+        }
         yArray.insert(
           insertIndex,
           toYItems(node.slice(nextStart, nextEnd), ancestors),

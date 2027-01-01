@@ -256,6 +256,24 @@ describe('edits of an array by two clients', () => {
     expect(y.toJSON()).toEqual(p);
   });
 
+  it('insert after an item that is deleted before the writes are sent', () => {
+    const doc = new Y.Doc();
+    const p = proxy(['a', 'b', 'c']);
+    const y = doc.getArray<string>('arr');
+    bind(p, y);
+    p.splice(1, 0, 'd');
+    p.push('e');
+    doc.transact(() => {
+      y.insert(0, ['x']);
+      y.delete(1);
+      y.insert(1, ['y']);
+      y.insert(3, ['z']);
+      y.delete(4);
+    });
+    expect(p).toEqual(['x', 'y', 'd', 'b', 'z', 'e']);
+    expect(y.toJSON()).toEqual(p);
+  });
+
   it('replace many items and edit another one', async () => {
     const createMany = (id: string, length: number) =>
       Array.from({ length }, (_, i) => ({ id: `${id}${i}`, n: 0 }));
