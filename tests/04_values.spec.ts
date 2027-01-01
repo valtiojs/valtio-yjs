@@ -49,48 +49,10 @@ describe('values that Yjs can store', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('shares no Uint8Array with Yjs', async () => {
-    const { p, y } = setup({ sent: new Uint8Array([1]) });
-    y.set('received', new Uint8Array([1]));
-    p.sent[0] = 9;
-    p.received[0] = 9;
-    expect(y.get('sent')).toEqual(new Uint8Array([1]));
-    expect(y.get('received')).toEqual(new Uint8Array([1]));
-    p.sent = p.sent.slice();
-    await Promise.resolve();
-    expect(y.get('sent')).toEqual(new Uint8Array([9]));
-    y.set('sent', new Uint8Array([2]));
-    expect(p.sent).toEqual(new Uint8Array([2]));
-  });
-
-  it('syncs a subclass of Uint8Array as a Uint8Array', async () => {
-    const { p, y } = setup();
-    const bytes = Buffer.from([1, 2]);
-    p.bytes = bytes;
-    p.arr = [Buffer.from([3])];
-    p.n = 1;
-    await Promise.resolve();
-    expect(y.toJSON()).toEqual({
-      bytes: new Uint8Array([1, 2]),
-      arr: [new Uint8Array([3])],
-      n: 1,
-    });
-    expect(p.bytes).toBe(bytes);
-  });
-
-  it('syncs a bigint in an object', async () => {
-    const { p, y } = setup();
-    y.set('n', BigInt(1));
-    p.n += BigInt(1);
-    await Promise.resolve();
-    expect(y.get('n')).toBe(BigInt(2));
-    y.delete('n');
-    expect('n' in p).toBe(false);
-    p.n = BigInt(2) ** BigInt(63);
-    p.m = p.n - BigInt(1);
-    await Promise.resolve();
-    expect([...y.keys()]).toEqual(['m']);
-    expect(warn).toHaveBeenCalledTimes(1);
+  it('replaces an empty object with an empty Uint8Array', () => {
+    const { p, y } = setup({ data: {} });
+    y.set('data', new Uint8Array());
+    expect(p.data).toEqual(new Uint8Array());
   });
 
   it('syncs NaN and -0 in an array', async () => {
@@ -175,14 +137,6 @@ describe('values that Yjs can store', () => {
     });
   });
 
-  it('sends an item that fills a hole of a plain array in Yjs', async () => {
-    const { p, y } = setup();
-    y.set('items', new Array(1));
-    p.items[0] = 42;
-    await Promise.resolve();
-    expect(y.toJSON()).toEqual({ items: [42] });
-  });
-
   it('keeps a plain object in Yjs when an equal one replaces it', async () => {
     const { p, y } = setup();
     const item = { n: 1 };
@@ -215,44 +169,6 @@ describe('getters', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('stay in a nested object that the document has too', async () => {
-    const y = new Y.Doc().getMap<any>('map');
-    y.set('user', new Y.Map(Object.entries({ first: 'a', full: 'old' })));
-    y.get('user').set('address', new Y.Map([['city', 'c']]));
-    const p = proxy<State>({
-      user: {
-        first: '',
-        last: 'x',
-        address: {
-          city: '',
-          get label(): string {
-            return `${this.city}!`;
-          },
-        },
-        get full(): string {
-          return `${this.first}!`;
-        },
-        rename(first: string) {
-          this.first = first;
-        },
-      },
-    });
-    const { user } = p;
-    bind(p, y);
-    expect(user.last).toBe('x');
-    const user2 = p.user;
-    bind(p, y);
-    expect(p.user).toBe(user2);
-    expect(p.user).toMatchObject({ first: 'a', full: 'a!' });
-    expect(p.user.address.label).toBe('c!');
-    expect('last' in p.user).toBe(false);
-    p.user.rename('b');
-    await Promise.resolve();
-    expect(y.toJSON()).toEqual({
-      user: { first: 'b', full: 'old', address: { city: 'c' } },
-    });
-  });
-
   it('are not given to an object that replaces another one later', () => {
     class Circle {
       r = 1;
@@ -267,47 +183,6 @@ describe('getters', () => {
     y.set('shape', new Y.Map([['size', 5]]));
     y.set('dialog', new Y.Map([['title', 'b']]));
     expect(p).toStrictEqual({ shape: { size: 5 }, dialog: { title: 'b' } });
-  });
-
-  it('stay in a class instance that the document has too', () => {
-    class User {
-      first = '';
-      get full() {
-        return `${this.first}!`;
-      }
-    }
-    const y = new Y.Doc().getMap<any>('map');
-    y.set('user', new Y.Map([['first', 'a']]));
-    const p = proxy<State>({ user: new User() });
-    bind(p, y);
-    expect(p.user).toBeInstanceOf(User);
-    expect(p.user.full).toBe('a!');
-  });
-
-  it('of a class stay when the document has their key', () => {
-    class User {
-      first = '';
-      get full(): string {
-        return `${this.first} x`;
-      }
-    }
-    const y = new Y.Doc().getMap<any>('map');
-    const createYUser = () =>
-      new Y.Map(Object.entries({ first: 'a', full: 'old' }));
-    y.set('user', createYUser());
-    y.set('full', 'old');
-    const p = proxy(Object.assign(new User(), { user: new User() }));
-    bind(p as unknown as State, y);
-    expect(p.user.full).toBe('a x');
-    y.doc!.transact(() => {
-      y.set('full', 'new');
-      y.set('first', 'b');
-    });
-    expect(p.first).toBe('b');
-    expect(p.full).toBe('b x');
-    const { user } = p;
-    y.set('user', createYUser());
-    expect(p.user).toBe(user);
   });
 
   it('keep what they are when the document has their key', async () => {
@@ -331,15 +206,6 @@ describe('getters', () => {
 });
 
 describe('values that Yjs cannot store', () => {
-  it('warn once for a proxyMap that changes', async () => {
-    const { p } = setup({ map: proxyMap() });
-    p.map.set('a', 1);
-    await Promise.resolve();
-    p.map.set('a', 2);
-    await Promise.resolve();
-    expect(warn).toHaveBeenCalledTimes(1);
-  });
-
   it('are objects that an enhancer does not proxy', () => {
     const y = new Y.Doc().getMap<any>('map');
     const p = proxy<State>(
@@ -356,11 +222,12 @@ describe('values that Yjs cannot store', () => {
     expect(p.obj).toEqual({ a: 2 });
   });
 
-  it('replace a function that has their key', () => {
+  it('replace a function that has their key', async () => {
     const { p, y } = setup({ obj: { fn: () => {} } });
     y.set('obj', new Y.Map([['fn', 1]]));
     expect(p).toEqual({ obj: { fn: 1 } });
     p.fn = () => {};
+    await Promise.resolve();
     y.set('fn', 1);
     expect(p.fn).toBe(1);
   });
@@ -368,8 +235,8 @@ describe('values that Yjs cannot store', () => {
   it('are left out of an object', async () => {
     const { p, y } = setup();
     const fn = () => {};
-    const doc = new Y.Doc();
-    p.obj = { a: 1, fn, map: proxyMap(), date: new Date(0), doc };
+    const bytes = Buffer.from([1]);
+    p.obj = { a: 1, fn, map: proxyMap(), date: new Date(0), bytes };
     await Promise.resolve();
     expect(y.toJSON()).toEqual({ obj: { a: 1 } });
     expect(warn).toHaveBeenCalledTimes(4);
@@ -383,14 +250,11 @@ describe('values that Yjs cannot store', () => {
 
   it('delete the key that had another value', async () => {
     const { p, y } = setup({ a: 1 });
-    for (const value of [ref({}), ref(proxy({}))]) {
-      p.a = 1;
-      await Promise.resolve();
-      p.a = value;
-      await Promise.resolve();
-      expect(y.has('a')).toBe(false);
-      expect(p.a).toBe(value);
-    }
+    const value = ref({});
+    p.a = value;
+    await Promise.resolve();
+    expect(y.has('a')).toBe(false);
+    expect(p.a).toBe(value);
   });
 
   it('are null in an array', async () => {
@@ -413,61 +277,6 @@ describe('values that Yjs cannot store', () => {
     expect(p.arr).toEqual([0, fn, 2, 3]);
     expect(warn).toHaveBeenCalledTimes(2);
   });
-
-  it('stay in an object that Yjs replaces', () => {
-    const y = new Y.Doc().getMap<any>('map');
-    y.set('user', new Y.Map([['name', 'a']]));
-    const socket = ref({});
-    const map = proxyMap([['k', 1]]);
-    const p = proxy<State>({ user: { name: '', socket, map, old: 1 } });
-    p.user.parent = p;
-    bind(p, y);
-    expect(p.user.parent).toBe(p);
-    delete p.user.parent;
-    expect(p.user).toEqual({ name: 'a', socket, map });
-    expect(p.user.socket).toBe(socket);
-    expect(p.user.map.get('k')).toBe(1);
-    expect(y.toJSON()).toEqual({ user: { name: 'a' } });
-  });
-
-  it('make place for the object of another client', async () => {
-    const p = proxy<State>({ n: 1 });
-    p.self = p;
-    const y = new Y.Doc().getMap<any>('map');
-    bind(p, y);
-    y.set('self', new Y.Map([['n', 1]]));
-    p.n = 2;
-    await Promise.resolve();
-    expect(p).toEqual({ n: 2, self: { n: 1 } });
-    expect(y.toJSON()).toEqual(p);
-  });
-
-  it('are an array that contains itself in place of an equal array', async () => {
-    const { p, y } = setup({ list: [null, [null, null]] });
-    p.list[1] = p.list;
-    await Promise.resolve();
-    expect(p.list[1]).toBe(p.list);
-    expect(y.toJSON()).toEqual({ list: [null, null] });
-  });
-
-  it('are objects that contain themselves', async () => {
-    const { p, y } = setup();
-    const obj: State = { a: 1, arr: [0] };
-    obj.self = obj;
-    p.obj = obj;
-    await Promise.resolve();
-    expect(y.toJSON()).toEqual({ obj: { a: 1, arr: [0] } });
-    p.obj.a = 2;
-    p.obj.arr.push(p.obj, p.obj.arr);
-    await Promise.resolve();
-    expect(y.toJSON()).toEqual({ obj: { a: 2, arr: [0, null, null] } });
-    p.obj.arr.push(1);
-    p.obj.a = p.obj;
-    await Promise.resolve();
-    expect(y.toJSON()).toEqual({ obj: { arr: [0, null, null, 1] } });
-    expect(p.obj.a).toBe(p.obj);
-    expect(warn).toHaveBeenCalledTimes(4);
-  });
 });
 
 describe('objects', () => {
@@ -480,31 +289,6 @@ describe('objects', () => {
     expect(y.toJSON()).toEqual({ a: { x: 2 }, b: { x: 2 } });
   });
 
-  it('separates it when another client changes one of them', async () => {
-    const { p, y } = setup({ a: ['x'] });
-    p.b = p.a;
-    p.c = { b: p.a };
-    await Promise.resolve();
-    p.a.push('y');
-    await Promise.resolve();
-    expect(p.b).toBe(p.a);
-    y.get('b').push(['remote']);
-    y.get('c').get('b').delete(0);
-    const expected = {
-      a: ['x', 'y'],
-      b: ['x', 'y', 'remote'],
-      c: { b: ['y'] },
-    };
-    expect(p).toEqual(expected);
-    const { a } = p;
-    p.a.push('z');
-    await Promise.resolve();
-    y.get('a').delete(0);
-    expect(p.a).toBe(a);
-    expect(p).toEqual({ ...expected, a: ['y', 'z'] });
-    expect(y.toJSON()).toEqual(p);
-  });
-
   it('keeps an item that was moved to another array', async () => {
     const { p, y } = setup({ a: [], b: [{ n: 1 }] });
     const item = p.b[0];
@@ -513,61 +297,6 @@ describe('objects', () => {
     y.get('a').get(0).set('n', 2);
     expect(p).toEqual({ a: [{ n: 2 }], b: [] });
     expect(p.a[0]).toBe(item);
-  });
-
-  it('separates the outermost object that is there twice', async () => {
-    const { p, y } = setup({ a: { list: [{ n: 1 }] } });
-    p.b = p.a;
-    p.c = p.a.list[0];
-    await Promise.resolve();
-    y.get('b').get('list').get(0).set('n', 2);
-    p.b.list.push(3);
-    await Promise.resolve();
-    expect(p).toEqual({
-      a: { list: [{ n: 1 }] },
-      b: { list: [{ n: 2 }, 3] },
-      c: { n: 1 },
-    });
-    expect(y.toJSON()).toEqual(p);
-  });
-
-  it('separates an item when an observer adds another before it', async () => {
-    const y = new Y.Doc().getMap<any>('map');
-    y.observeDeep(([event]) => {
-      if (event?.path.length === 2 && y.get('items').length === 1) {
-        y.get('items').insert(0, ['new']);
-      }
-    });
-    const p = proxy<State>({ items: [{ n: 1 }] });
-    p.selected = p.items[0];
-    bind(p, y);
-    y.get('items').get(0).set('n', 2);
-    expect(p).toEqual({ items: ['new', { n: 2 }], selected: { n: 1 } });
-    expect(y.toJSON()).toEqual(p);
-  });
-
-  it('keeps the getters of both places when it separates them', async () => {
-    const { p, y } = setup({
-      a: {
-        n: 1,
-        get double(): number {
-          return this.n * 2;
-        },
-      },
-    });
-    p.b = p.a;
-    await Promise.resolve();
-    y.get('a').set('n', 2);
-    expect(p.a.double).toBe(4);
-    expect(p.b.double).toBe(2);
-  });
-
-  it('keeps an object when another client replaces its other place', async () => {
-    const { p, y } = setup({ items: [{ id: 1 }, { id: 2 }] });
-    p.selected = p.items[0];
-    await Promise.resolve();
-    y.set('selected', new Y.Map([['id', 2]]));
-    expect(p).toEqual({ items: [{ id: 1 }, { id: 2 }], selected: { id: 2 } });
   });
 
   it('keeps the shared type of an array item replaced with an equal one', async () => {
@@ -592,17 +321,6 @@ describe('objects', () => {
     p.a.x = 2;
     await Promise.resolve();
     expect(yMap.get('x')).toBe(2);
-  });
-
-  it('ignores a __proto__ key', () => {
-    const { p, y } = setup();
-    y.set('__proto__', { bad: 1 });
-    const nested = new Y.Map<any>();
-    nested.set('__proto__', { bad: 1 });
-    y.set('nested', nested);
-    expect(p.bad).toBe(undefined);
-    expect(p.nested.bad).toBe(undefined);
-    expect(p.nested).toEqual({});
   });
 });
 

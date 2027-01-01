@@ -1,171 +1,90 @@
 import {
   isProxyObject,
   unstable_getObjectId as getObjectId,
-  unstable_isRef as isRef,
-  unstable_snapshotBrand as snapshotBrand,
 } from 'valtio/vanilla';
 import * as Y from 'yjs';
 
 export type AnyObject = Record<string, unknown>;
 export type YNode = Y.Map<unknown> | Y.Array<unknown>;
 
+// A `Uint8Array` is a value, as a string is.
 const isObject = (x: unknown): x is object =>
-  typeof x === 'object' && x !== null;
-
-const isPlainObject = (x: unknown): x is AnyObject =>
-  isObject(x) && Object.getPrototypeOf(x) === Object.prototype;
+  typeof x === 'object' && x !== null && !(x instanceof Uint8Array);
 
 export const isYNode = (x: unknown): x is YNode =>
   x instanceof Y.Map || x instanceof Y.Array;
 
-export const hasOwn = (obj: object, key: PropertyKey) =>
-  Object.prototype.hasOwnProperty.call(obj, key);
-
-export const hasValue = (obj: object, key: PropertyKey) => {
+export const hasValue = (obj: object, key: string) => {
   const desc = Reflect.getOwnPropertyDescriptor(obj, key);
   return !!desc && 'value' in desc;
 };
 
-// An object or an array in a proxy or a snapshot, whose contents are synced.
+export const isGetter = (obj: object, key: string) =>
+  !!Reflect.getOwnPropertyDescriptor(obj, key)?.get;
+
+// An object or an array of the state, whose contents are synced.
 export const isNode = (x: unknown): x is AnyObject =>
   isObject(x) &&
-  (isProxyObject(x) || hasValue(x, snapshotBrand)) &&
-  !isRef(x) &&
+  isProxyObject(x) &&
   // `proxyMap` and `proxySet` keep their data in a closure.
   (Array.isArray(x) || !(Symbol.iterator in x)) &&
-  !(x instanceof Y.AbstractType) &&
-  !(x instanceof Y.Doc);
+  !(x instanceof Y.AbstractType);
 
-// An object that is one of its own `ancestors` can't be stored.
-export const isSupported = (x: unknown, ancestors: readonly unknown[] = []) =>
-  isObject(x)
-    ? x instanceof Uint8Array || (isNode(x) && !ancestors.includes(x))
-    : typeof x !== 'function' &&
-      typeof x !== 'symbol' &&
-      // Yjs stores 64 bits.
-      (typeof x !== 'bigint' || BigInt.asIntN(64, x) === x);
+// Yjs refuses a subclass of `Uint8Array`, such as `Buffer`.
+const isBytes = (x: unknown) =>
+  x instanceof Uint8Array && x.constructor === Uint8Array;
 
-// A `Y.Map` can store a bigint, but a `Y.Array` can't.
-export const isSupportedItem = (x: unknown, ancestors?: readonly unknown[]) =>
-  isSupported(x, ancestors) && typeof x !== 'bigint';
+export const isSupported = (x: unknown) =>
+  x === null ||
+  ['string', 'number', 'boolean', 'undefined'].includes(typeof x) ||
+  isBytes(x) ||
+  isNode(x);
 
-export const toItem = (x: unknown, ancestors?: readonly unknown[]) =>
-  isSupportedItem(x, ancestors) ? (x ?? null) : null;
+// An array has `null` for what it can't store, so that the other items stay in place.
+export const toItem = (x: unknown) => (isSupported(x) ? (x ?? null) : null);
 
-// A proxy and its snapshots have the same key.
-export const toItemKey = (x: unknown): unknown =>
-  isNode(x) ? getObjectId(x) : toItem(x);
+// An object and its snapshots have the same key.
+export const toKey = (x: unknown) => (isObject(x) ? getObjectId(x) : x);
 
-const toPlainObject = (entries: Iterable<[string, unknown]>): AnyObject => {
-  const result: AnyObject = {};
-  for (const [key, value] of entries) {
-    if (key !== '__proto__') {
-      result[key] = toPlain(value);
-    }
-  }
-  return result;
-};
-
-// Copies all objects, since Yjs returns those that it stores. Other clients get them
-// without their class.
+// Copies the plain objects that Yjs stores, since the state is edited in place.
 export const toPlain = (yv: unknown): unknown => {
-  if (yv instanceof Y.Map) {
-    return toPlainObject(yv.entries());
+  if (!isObject(yv)) {
+    return yv;
   }
-  if (yv instanceof Y.Array) {
-    return yv.toArray().map(toPlain);
-  }
-  if (yv instanceof Y.AbstractType) {
-    return yv.toJSON();
-  }
-  // Its contents are a document of their own.
   if (yv instanceof Y.Doc) {
     return null;
   }
-  if (yv instanceof Uint8Array) {
-    return new Uint8Array(yv);
+  if (yv instanceof Y.Array || Array.isArray(yv)) {
+    return Array.from(yv as Iterable<unknown>, toPlain);
   }
-  if (Array.isArray(yv)) {
-    // Not `map`, since it keeps a hole, which Yjs sends as `undefined`.
-    return Array.from(yv, toPlain);
+  if (yv instanceof Y.AbstractType && !(yv instanceof Y.Map)) {
+    return yv.toJSON();
   }
-  return isObject(yv) ? toPlainObject(Object.entries(yv)) : yv;
+  const entries = yv instanceof Y.Map ? [...yv] : Object.entries(yv);
+  return Object.fromEntries(entries.map(([key, v]) => [key, toPlain(v)]));
 };
 
-// A class has its getters in its prototype.
-export const isGetter = (obj: object, key: string) => {
-  let owner: object | null = obj;
-  while (owner && !hasOwn(owner, key)) {
-    owner = Object.getPrototypeOf(owner);
-  }
-  return !!owner && !hasValue(owner, key);
-};
-
-// Whether `x` is stored in Yjs as `plain`, which is a result of `toPlain`.
-export const isEqual = (
-  x: unknown,
-  plain: unknown,
-  ancestors: readonly unknown[] = [],
-): boolean => {
-  if (x instanceof Uint8Array) {
-    return (
-      plain instanceof Uint8Array &&
-      x.length === plain.length &&
-      x.every((byte, i) => byte === plain[i])
-    );
-  }
-  if (!isNode(x)) {
+// Whether the state has `plain`, a result of `toPlain`, as `x`.
+export const isEqual = (x: unknown, plain: unknown): boolean => {
+  if (!isNode(x) || !isObject(plain)) {
     return Object.is(x, plain);
   }
-  const nextAncestors = [...ancestors, x];
-  if (Array.isArray(x)) {
+  if (Array.isArray(x) || Array.isArray(plain)) {
     return (
+      Array.isArray(x) &&
       Array.isArray(plain) &&
       x.length === plain.length &&
-      plain.every((item, i) =>
-        isEqual(toItem(x[i], nextAncestors), item, nextAncestors),
-      )
+      plain.every((item, i) => isEqual(toItem(x[i]), item))
     );
   }
-  if (!isPlainObject(plain)) {
-    return false;
-  }
   const keys = Object.keys(x).filter(
-    (key) => hasValue(x, key) && isSupported(x[key], nextAncestors),
+    (key) => hasValue(x, key) && isSupported(x[key]),
   );
-  const plainKeys = Object.keys(plain).filter((key) => !isGetter(x, key));
   return (
-    keys.length === plainKeys.length &&
+    keys.length === Object.keys(plain).length &&
     keys.every(
       (key) =>
-        hasValue(plain, key) && isEqual(x[key], plain[key], nextAncestors),
+        hasValue(plain, key) && isEqual(x[key], (plain as AnyObject)[key]),
     )
   );
-};
-
-// Yjs has no class, no getters and no functions, so only the state has them.
-export const keepUnsynced = (
-  plain: unknown,
-  x: unknown,
-  ancestors: readonly unknown[],
-): unknown => {
-  if (!isPlainObject(plain) || !isNode(x) || Array.isArray(x)) {
-    return plain;
-  }
-  for (const key of Object.keys(plain)) {
-    if (isGetter(x, key)) {
-      delete plain[key];
-    }
-  }
-  for (const key of Object.keys(x)) {
-    if (isGetter(x, key)) {
-      const desc = Reflect.getOwnPropertyDescriptor(x, key)!;
-      Object.defineProperty(plain, key, desc);
-    } else if (hasOwn(plain, key)) {
-      plain[key] = keepUnsynced(plain[key], x[key], ancestors);
-    } else if (!isSupported(x[key], ancestors)) {
-      plain[key] = x[key];
-    }
-  }
-  return Object.setPrototypeOf(plain, Object.getPrototypeOf(x));
 };

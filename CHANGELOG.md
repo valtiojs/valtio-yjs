@@ -5,7 +5,7 @@
 ### Added
 
 - Support state with enhancers, such as that of valtio-reactive
-- Sync `Uint8Array` values, and `bigint` values in objects
+- Sync `Uint8Array` values
 - Sync the edits of a `Y.Text` to its string in the state
 
 ### Changed
@@ -17,8 +17,6 @@
 - An array item that is `null`, or that Yjs can't store, is `null` in the `Y.Array`, instead of missing
 - A value that Yjs can't store no longer keeps the object around it from being synced, and a key that gets one is deleted from the `Y.Map`
 - A key with the value `undefined` is always in the `Y.Map`, also if the state had it before `bind`
-- A nested object that both sides have when you bind them keeps its class, its getters, and values such as functions
-- An object that is in the state twice becomes two objects when one of them changes in Yjs
 - A subdocument is `null` in the state
 - An edit takes time in proportion to the number of items or keys that the array or object has
 - A Yjs transaction notifies the subscribers of the state once

@@ -189,21 +189,6 @@ describe('edits of an array by two clients', () => {
     expect(format(result)).toBe('a b5 c');
   });
 
-  it('replace the items with equal ones, with a new one at an end', async () => {
-    for (const ids of ['xabc', 'abcx']) {
-      const result = await editBoth(
-        createItems('abc'),
-        (p) => {
-          p.splice(0, 3, ...createItems(ids));
-        },
-        (p) => {
-          p[1]!.n = 5;
-        },
-      );
-      expect(format(result)).toBe([...ids].join(' ').replace('b', 'b5'));
-    }
-  });
-
   it('insert an equal item before one and edit that one', async () => {
     const result = await editBoth(
       createItems('ab'),
@@ -256,31 +241,6 @@ describe('edits of an array by two clients', () => {
     expect(y.toJSON()).toEqual(p);
   });
 
-  it('replace an item with an equal one that is edited before the writes are sent', () => {
-    const create = () => [
-      { n: 0, list: [{ n: 0 }] },
-      { n: 0, list: [] },
-    ];
-    const p = proxy<{ n: number; list: Pick<Item, 'n'>[] }[]>(create());
-    const doc = new Y.Doc();
-    const y = doc.getArray<(typeof p)[number]>('arr');
-    bind(p, y);
-    const yItem = y.get(0) as unknown as Y.Map<unknown>;
-    const yList = yItem.get('list') as Y.Array<unknown>;
-    p.splice(0, 2, ...create());
-    const item = p[0]!;
-    doc.transact(() => {
-      yItem.set('n', 1);
-      (yList.get(0) as Y.Map<unknown>).set('n', 2);
-      yList.insert(0, [{ n: 3 }]);
-      y.delete(1);
-    });
-    expect(p).toEqual([{ n: 1, list: [{ n: 3 }, { n: 2 }] }]);
-    expect(p[0]).toBe(item);
-    expect(y.toJSON()).toEqual(p);
-    expect(y.get(0)).toBe(yItem);
-  });
-
   it('insert after an item that is deleted before the writes are sent', () => {
     const doc = new Y.Doc();
     const p = proxy(['a', 'b', 'c']);
@@ -314,36 +274,6 @@ describe('edits of an array by two clients', () => {
     expect(p).toHaveLength(2400);
     expect(p[2399]).toEqual({ id: 'a1999', n: 1 });
     expect(y.toJSON()).toEqual(p);
-  });
-
-  it('replace an equal value next to other ones', async () => {
-    const result = await editBoth(
-      [0, 1, 0, 1],
-      (p) => {
-        p[0] = 1;
-        p[3] = 0;
-      },
-      (p) => {
-        p[1] = 5;
-      },
-    );
-    expect(result).toEqual([1, 5, 0, 0]);
-  });
-
-  it('replace some of many equal values', async () => {
-    const result = await editBoth(
-      Array<number>(2000).fill(0),
-      (p) => {
-        p[0] = 1;
-        p[1999] = 1;
-      },
-      (p) => {
-        p[1] = 2;
-        p[1998] = 2;
-      },
-    );
-    expect(result).toHaveLength(2000);
-    expect(result.filter((n) => n === 0)).toHaveLength(1996);
   });
 
   it('insert at both ends of many repeated values', async () => {
