@@ -153,6 +153,17 @@ describe('edits of an array by two clients', () => {
     expect(format(result)).toBe('b5 c a d');
   });
 
+  it('add an item at the end and replace the last one', async () => {
+    const result = await editBoth(
+      ['a', 'b'],
+      (p) => p.push('c'),
+      (p) => {
+        p[1] = 'x';
+      },
+    );
+    expect(result).toEqual(['a', 'x', 'c']);
+  });
+
   it('insert in two places', async () => {
     const result = await editBoth(
       ['a', 'b', 'c', 'd'],

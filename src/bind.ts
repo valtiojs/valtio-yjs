@@ -212,14 +212,14 @@ export function bind<T>(
     let baseEnd = base.length;
     let nextEnd = next.length;
     for (const [i, j] of [[-1, -1] as const, ...matchedItems].reverse()) {
-      if (j + 1 < nextEnd) {
-        insert(yIndex, j + 1, nextEnd);
-      }
       while (--baseEnd > i) {
         if (yIndexByBaseIndex.has(baseEnd)) {
           yIndex = yIndexByBaseIndex.get(baseEnd)!;
           yArray.delete(yIndex);
         }
+      }
+      if (j + 1 < nextEnd) {
+        insert(yIndex, j + 1, nextEnd);
       }
       // Another client can have deleted it.
       if (yIndexByBaseIndex.has(i)) {
