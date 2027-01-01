@@ -10,6 +10,7 @@ import {
   isEqual,
   isGetter,
   isNode,
+  isObject,
   isSupported,
   isYNode,
   toItem,
@@ -102,9 +103,9 @@ export function bind<T>(
   const root = p as AnyObject;
   const yRoot = y as YNode;
 
-  const nodes = new WeakMap<object, AnyObject>();
+  const nodeByYNode = new WeakMap<object, AnyObject>();
   // What each array had in Yjs at the last sync, at the indices of the state.
-  const syncedItems = new WeakMap<Y.Array<unknown>, unknown[]>();
+  const syncedItemsByYArray = new WeakMap<Y.Array<unknown>, unknown[]>();
   // The snapshot of the state at the last sync.
   let synced: AnyObject;
   let isBound = true;
@@ -114,13 +115,13 @@ export function bind<T>(
     if (!isYNode(yv) || !isNode(value)) {
       return;
     }
-    nodes.set(yv, value);
+    nodeByYNode.set(yv, value);
     if (yv instanceof Y.Map) {
       yv.forEach((child, key) => link(child, value[key]));
     } else {
       const yItems = yv.toArray();
       yItems.forEach((child, i) => link(child, value[i]));
-      syncedItems.set(yv, yItems);
+      syncedItemsByYArray.set(yv, yItems);
     }
   };
 
@@ -159,20 +160,17 @@ export function bind<T>(
       }
       const value = node[key];
       const yv = yMap.get(key);
-      if (
-        isYNode(yv) &&
-        isNode(value) &&
-        toKey(base[key]) === toKey(next[key])
-      ) {
-        // Otherwise, another client has replaced it.
-        if (nodes.get(yv) === value) {
+      const isEdited = isNode(value) && toKey(base[key]) === toKey(next[key]);
+      if (isEdited && (isYNode(yv) || !isObject(yv))) {
+        // Otherwise, another client has replaced or deleted it.
+        if (isYNode(yv) && nodeByYNode.get(yv) === value) {
           send(yv, value, base[key]);
         }
       } else if (!isSupported(value)) {
         warnUnsupported(value);
         yMap.delete(key);
       } else {
-        if (!yMap.has(key) || !isEqual(value, toPlain(yv))) {
+        if (!isEqual(value, toPlain(yv))) {
           yMap.set(key, toYValue(value));
         }
         link(yMap.get(key), value);
@@ -187,19 +185,23 @@ export function bind<T>(
     next: unknown[],
   ) => {
     const yItems = yArray.toArray();
+    const matchedItems = matchItems(base.map(toKey), Array.from(next, toKey));
     // An equal array, such as a list that is loaded again, has nothing to send.
     if (
+      matchedItems.length < next.length &&
       yItems.length === next.length &&
       yItems.every((yv, i) => isEqual(toItem(node[i]), toPlain(yv)))
     ) {
       link(yArray, node);
       return;
     }
-    const yIndices = new Map(matchItems(syncedItems.get(yArray)!, yItems));
+    const yIndexByBaseIndex = new Map(
+      matchItems(syncedItemsByYArray.get(yArray)!, yItems),
+    );
     const nextYItems: unknown[] = [];
-    const insert = (yIndex: number, start: number, end: number) => {
+    const insert = (index: number, start: number, end: number) => {
       const values = toYItems(node.slice(start, end));
-      yArray.insert(yIndex, values);
+      yArray.insert(index, values);
       values.forEach((yv, i) => {
         nextYItems[start + i] = yv;
         link(yv, node[start + i]);
@@ -209,22 +211,19 @@ export function bind<T>(
     let yIndex = yItems.length;
     let baseEnd = base.length;
     let nextEnd = next.length;
-    for (const [i, j] of [
-      [-1, -1] as const,
-      ...matchItems(base.map(toKey), Array.from(next, toKey)),
-    ].reverse()) {
+    for (const [i, j] of [[-1, -1] as const, ...matchedItems].reverse()) {
       if (j + 1 < nextEnd) {
         insert(yIndex, j + 1, nextEnd);
       }
       while (--baseEnd > i) {
-        if (yIndices.has(baseEnd)) {
-          yIndex = yIndices.get(baseEnd)!;
+        if (yIndexByBaseIndex.has(baseEnd)) {
+          yIndex = yIndexByBaseIndex.get(baseEnd)!;
           yArray.delete(yIndex);
         }
       }
       // Another client can have deleted it.
-      if (yIndices.has(i)) {
-        yIndex = yIndices.get(i)!;
+      if (yIndexByBaseIndex.has(i)) {
+        yIndex = yIndexByBaseIndex.get(i)!;
         const yv = yItems[yIndex];
         nextYItems[j] = yv;
         if (!Object.is(base[i], next[j])) {
@@ -238,11 +237,11 @@ export function bind<T>(
       }
       nextEnd = j;
     }
-    syncedItems.set(yArray, nextYItems);
+    syncedItemsByYArray.set(yArray, nextYItems);
   };
 
   const receiveMap = (yMap: Y.Map<unknown>, keys: Iterable<string>) => {
-    const node = nodes.get(yMap)!;
+    const node = nodeByYNode.get(yMap)!;
     for (const key of keys) {
       if (isGetter(node, key)) {
         continue;
@@ -250,7 +249,7 @@ export function bind<T>(
       if (yMap.has(key)) {
         const yv = yMap.get(key);
         const plain = toPlain(yv);
-        if (!hasValue(node, key) || !isEqual(node[key], plain)) {
+        if (!isEqual(node[key], plain)) {
           node[key] = plain;
         }
         link(yv, node[key]);
@@ -261,14 +260,17 @@ export function bind<T>(
   };
 
   const receiveArray = (yArray: Y.Array<unknown>) => {
-    const node = nodes.get(yArray) as unknown as unknown[];
+    const node = nodeByYNode.get(yArray) as unknown as unknown[];
     const yItems = yArray.toArray();
     const items = [...node];
-    const kept = new Map(
-      matchItems(syncedItems.get(yArray)!, yItems).map(([i, j]) => [j, i]),
+    const oldIndexByIndex = new Map(
+      matchItems(syncedItemsByYArray.get(yArray)!, yItems).map(([i, j]) => [
+        j,
+        i,
+      ]),
     );
     yItems.forEach((yv, j) => {
-      const i = kept.get(j);
+      const i = oldIndexByIndex.get(j);
       if (i === undefined || yv instanceof Y.Text) {
         node[j] = toPlain(yv);
         link(yv, node[j]);
@@ -277,7 +279,7 @@ export function bind<T>(
       }
     });
     node.length = yItems.length;
-    syncedItems.set(yArray, yItems);
+    syncedItemsByYArray.set(yArray, yItems);
   };
 
   const sendAll = () => {
@@ -294,14 +296,14 @@ export function bind<T>(
     events: Y.YEvent<Y.AbstractType<unknown>>[],
     transaction: Y.Transaction,
   ) => {
-    // First, since what is received replaces the writes that aren't sent yet.
+    // First, or what is received would overwrite the writes that aren't sent yet.
     sendAll();
     batchAsWrite(() => {
       for (const event of events) {
         let { target } = event;
         let keys = [...transaction.changed.get(target as never)!];
         // The state has a string for a `Y.Text`.
-        while (!nodes.has(target)) {
+        while (!nodeByYNode.has(target)) {
           keys = [target._item!.parentSub];
           target = target.parent!;
         }
@@ -321,7 +323,7 @@ export function bind<T>(
 
   batchAsWrite(() => {
     if (yRoot instanceof Y.Map) {
-      nodes.set(yRoot, root);
+      nodeByYNode.set(yRoot, root);
       receiveMap(yRoot, yRoot.keys());
       synced = {};
     } else {

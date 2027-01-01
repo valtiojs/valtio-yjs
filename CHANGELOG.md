@@ -16,7 +16,7 @@
 - **Breaking:** `bind` throws for an array with a `Y.Map` or an object with a `Y.Array`, instead of warning. It also throws for a shared type that isn't in a `Y.Doc`, and for a state that isn't a proxy of an object or an array, such as a `proxyMap`
 - An array item that is `null`, or that Yjs can't store, is `null` in the `Y.Array`, instead of missing
 - A value that Yjs can't store no longer keeps the object around it from being synced, and a key that gets one is deleted from the `Y.Map`
-- A key with the value `undefined` is always in the `Y.Map`, also if the state had it before `bind`
+- **Breaking:** a write to the state that isn't sent yet wins over a write to the same key of the `Y.Map`
 - A subdocument is `null` in the state
 - An edit takes time in proportion to the number of items or keys that the array or object has
 - A Yjs transaction notifies the subscribers of the state once

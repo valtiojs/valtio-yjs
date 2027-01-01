@@ -24,9 +24,9 @@ afterEach(() => {
 });
 
 describe('values that Yjs can store', () => {
-  it('syncs undefined in an object, and null for it in an array', async () => {
+  it('syncs undefined for a key of Yjs, and null for it in an array', async () => {
     const { p, y } = setup({ a: 1, b: undefined });
-    expect(y.has('b')).toBe(true);
+    expect(y.has('b')).toBe(false);
     p.a = undefined;
     p.arr = [1, undefined, null, 2];
     await Promise.resolve();

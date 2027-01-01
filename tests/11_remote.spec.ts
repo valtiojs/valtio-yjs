@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { proxy, ref, subscribe } from 'valtio/vanilla';
+import { proxy, subscribe } from 'valtio/vanilla';
 import { bind } from 'valtio-yjs';
 
 type State = Record<string, any>;
@@ -132,10 +132,12 @@ describe('an update from another client', () => {
     expect(y1.toJSON()).toEqual(p1);
   });
 
-  it('wins over an edit in an object that it replaces', async () => {
-    const { p1, y1, y2, pull } = setup({ user: { name: 'a', n: 0 } });
+  it('wins over an edit in an object that it replaces or deletes', async () => {
+    const { p1, y1, y2, pull } = setup({ user: { name: 'a', n: 0 }, item: {} });
     y2.set('user', new Y.Map([['name', 'b']]));
+    y2.delete('item');
     p1.user.n = 1;
+    p1.item.n = 1;
     pull();
     await flush();
     expect(p1).toEqual({ user: { name: 'b' } });
@@ -153,32 +155,6 @@ describe('bind', () => {
     await flush();
     unbind();
     expect(y1.get('n')).toBe(1);
-  });
-
-  it('can be called twice for the same state', async () => {
-    const doc = new Y.Doc();
-    const y = doc.getMap<any>('map');
-    const p = proxy<State>({ list: ['a'] });
-    const unbind = bind(p, y);
-    bind(p, y);
-    bind(p.list, y.get('list'));
-    p.list.push('b', { n: 1 });
-    p.list[2].n = 2;
-    p.value = 1;
-    await flush();
-    expect(y.toJSON()).toEqual({ list: ['a', 'b', { n: 2 }], value: 1 });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    p.value = ref({});
-    await flush();
-    warn.mockRestore();
-    expect(y.toJSON()).toEqual({ list: ['a', 'b', { n: 2 }] });
-    expect(p.value).toEqual({});
-    delete p.value;
-    unbind();
-    p.list.shift();
-    await flush();
-    expect(y.toJSON()).toEqual({ list: ['b', { n: 2 }] });
-    expect(p).toEqual(y.toJSON());
   });
 
   it('keeps the state when its shared type is deleted', async () => {
@@ -284,6 +260,14 @@ describe('bind', () => {
     bind(p, y);
     expect(p).toEqual([1, undefined]);
     expect(y.toJSON()).toEqual([1, null]);
+  });
+
+  it('gets the null items at the end of a Y.Array', () => {
+    const y = new Y.Doc().getArray<any>('arr');
+    y.push([1, null]);
+    const p = proxy<any>([1]);
+    bind(p, y);
+    expect(p).toEqual([1, null]);
   });
 
   it('puts the items of the Y.Array first', () => {

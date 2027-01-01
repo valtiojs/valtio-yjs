@@ -29,10 +29,10 @@ const findIncreasing = (pairs: Pair[]): Pair[] => {
 
 // Finds the items that `b` keeps from `a`, as pairs of their indices.
 export const matchItems = (a: unknown[], b: unknown[]): Pair[] => {
-  const pairs: Pair[] = [];
+  const unchangedStart: Pair[] = [];
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) {
-    pairs.push([start, start]);
+    unchangedStart.push([start, start]);
     ++start;
   }
   let aEnd = a.length;
@@ -42,23 +42,23 @@ export const matchItems = (a: unknown[], b: unknown[]): Pair[] => {
     --bEnd;
   }
   // Of equal items, the first one in `a` is the first one in `b`, and so on.
-  const bIndices = new Map<unknown, number[]>();
+  const bIndicesByItem = new Map<unknown, number[]>();
   for (let j = bEnd - 1; j >= start; --j) {
-    const indices = bIndices.get(b[j]);
+    const indices = bIndicesByItem.get(b[j]);
     if (indices) {
       indices.push(j);
     } else {
-      bIndices.set(b[j], [j]);
+      bIndicesByItem.set(b[j], [j]);
     }
   }
   const candidates: Pair[] = [];
   for (let i = start; i < aEnd; ++i) {
-    const j = bIndices.get(a[i])?.pop();
+    const j = bIndicesByItem.get(a[i])?.pop();
     if (j !== undefined) {
       candidates.push([i, j]);
     }
   }
-  pairs.push(...findIncreasing(candidates));
+  const pairs = [...unchangedStart, ...findIncreasing(candidates)];
   for (let i = aEnd; i < a.length; ++i) {
     pairs.push([i, i - aEnd + bEnd]);
   }

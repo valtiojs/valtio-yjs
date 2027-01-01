@@ -8,7 +8,7 @@ export type AnyObject = Record<string, unknown>;
 export type YNode = Y.Map<unknown> | Y.Array<unknown>;
 
 // A `Uint8Array` is a value, as a string is.
-const isObject = (x: unknown): x is object =>
+export const isObject = (x: unknown): x is object =>
   typeof x === 'object' && x !== null && !(x instanceof Uint8Array);
 
 export const isYNode = (x: unknown): x is YNode =>
