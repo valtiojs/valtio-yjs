@@ -116,7 +116,7 @@ In a callback of `subscribe` or in an `effect` of valtio-reactive, write to the 
 - **Replacing an array item** deletes it and inserts another, so if two clients replace the same item, both new ones stay. An object that replaces an equal one in the same place isn't sent.
 - **Moving an item** also deletes it and inserts it again, since Yjs has no move. What another client changes in the item at the same time is lost, and if two clients move it, it is there twice.
 - **When several items change places**, such as two that are swapped, `bind` can't tell which one you moved, so either of them can be the one that is inserted again. Among equal strings or numbers in an array, it can't tell which one changed either, so if another client edits a value next to it, the result can differ from the edits. If they are `Y.Text`s, another one can be deleted.
-- **An object that is in the state twice** is two objects in Yjs. If one of them changes in Yjs, such as by another client, the state gets two objects too. To refer to an object, keep its id instead.
+- **An object that is in the state twice** is two objects in Yjs. If one of them changes in Yjs, such as by another client, the state gets two objects too. If an array has it twice and you remove one of them, `bind` can't tell which one. To refer to an object, keep its id instead.
 
 A change in an array or an object takes time in proportion to the number of its items or keys: about 20 ms for an edit in 10,000 objects, and about 50 ms for an insert at the start of an array.
 
