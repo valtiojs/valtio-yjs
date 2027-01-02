@@ -41,7 +41,7 @@ const toYValue = (value: unknown): unknown => {
   }
   const yMap = new Y.Map();
   for (const key of Object.keys(value)) {
-    if (!hasValue(value, key)) {
+    if (!hasValue(value, key) || value[key] === undefined) {
       continue;
     }
     if (isSupported(value[key])) {

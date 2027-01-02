@@ -64,7 +64,7 @@ export const toPlain = (yv: unknown): unknown => {
   return Object.fromEntries(entries.map(([key, v]) => [key, toPlain(v)]));
 };
 
-// Whether the state has `plain`, a result of `toPlain`, as `x`.
+// Whether Yjs has `x` of the state as `plain`. An `undefined` key is a missing one.
 export const isEqual = (x: unknown, plain: unknown): boolean => {
   if (!isNode(x) || !isObject(plain)) {
     return Object.is(x, plain);
@@ -78,13 +78,11 @@ export const isEqual = (x: unknown, plain: unknown): boolean => {
     );
   }
   const keys = Object.keys(x).filter(
-    (key) => hasValue(x, key) && isSupported(x[key]),
+    (key) => hasValue(x, key) && isSupported(x[key]) && x[key] !== undefined,
   );
   return (
-    keys.length === Object.keys(plain).length &&
-    keys.every(
-      (key) =>
-        hasValue(plain, key) && isEqual(x[key], (plain as AnyObject)[key]),
-    )
+    keys.length ===
+      Object.values(plain).filter((v) => v !== undefined).length &&
+    keys.every((key) => isEqual(x[key], (plain as AnyObject)[key]))
   );
 };
