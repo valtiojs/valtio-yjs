@@ -97,6 +97,8 @@ A Yjs transaction, such as an update from another client, is applied to the prox
 
 In a callback of `subscribe` or in an `effect` of valtio-reactive, write to the state, not to the `Y.Map`. A write to the `Y.Map` there sends the state as it is, and it can be in the middle of an array method, such as `splice`. The same goes for unbinding there, so do it in a microtask.
 
+Catch the errors in the observers of the `Y.Map`. If one throws while `bind` sends the first state, `bind` throws too, but the state stays bound.
+
 ### Values
 
 - Objects become a `Y.Map` and arrays a `Y.Array`. Strings, numbers, booleans, `null` and `Uint8Array` are stored as they are. To change a `Uint8Array`, replace it instead of writing to its bytes.

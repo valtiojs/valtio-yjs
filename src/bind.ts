@@ -106,8 +106,7 @@ export function bind<T>(
   const nodeByYNode = new WeakMap<object, AnyObject>();
   // What each array had in Yjs at the last sync, at the indices of the state.
   const syncedItemsByYArray = new WeakMap<Y.Array<unknown>, unknown[]>();
-  // The snapshot of the state at the last sync.
-  let synced: AnyObject;
+  let syncedSnapshot: AnyObject;
   let isBound = true;
 
   // For a `value` that is equal to `yv`.
@@ -283,10 +282,10 @@ export function bind<T>(
   };
 
   const sendAll = () => {
-    if (isBound && snapshot(root) !== synced) {
+    if (isBound && snapshot(root) !== syncedSnapshot) {
       doc.transact(() => {
-        const base = synced;
-        synced = snapshot(root);
+        const base = syncedSnapshot;
+        syncedSnapshot = snapshot(root);
         send(yRoot, root, base);
       }, options.transactionOrigin);
     }
@@ -317,7 +316,7 @@ export function bind<T>(
           receiveArray(target as Y.Array<unknown>);
         }
       }
-      synced = snapshot(root);
+      syncedSnapshot = snapshot(root);
     });
   };
 
@@ -325,7 +324,7 @@ export function bind<T>(
     if (yRoot instanceof Y.Map) {
       nodeByYNode.set(yRoot, root);
       receiveMap(yRoot, yRoot.keys());
-      synced = {};
+      syncedSnapshot = {};
     } else {
       const items = root as unknown as unknown[];
       yRoot.toArray().forEach((yv, i) => {
@@ -335,7 +334,7 @@ export function bind<T>(
         }
       });
       link(yRoot, root);
-      synced = (snapshot(items) as unknown[]).slice(
+      syncedSnapshot = (snapshot(items) as unknown[]).slice(
         0,
         yRoot.length,
       ) as unknown as AnyObject;

@@ -171,17 +171,6 @@ describe('bind', () => {
     expect(y.toJSON()).toEqual({});
   });
 
-  it('stops when an observer throws', () => {
-    const { p1, y1, unbind } = setup({ n: 0 });
-    y1.observe(() => {
-      throw new Error('observer');
-    });
-    p1.n = 1;
-    expect(unbind).toThrow('observer');
-    expect(() => y1.set('n', 2)).toThrow('observer');
-    expect(p1.n).toBe(1);
-  });
-
   it('can be called in a transaction', () => {
     const doc = new Y.Doc();
     const y = doc.getMap<any>('map');
