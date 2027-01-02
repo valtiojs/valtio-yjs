@@ -1,0 +1,304 @@
+/* eslint @typescript-eslint/no-explicit-any: "off" */
+
+import { describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+import { proxy, subscribe } from 'valtio/vanilla';
+import { bind } from 'valtio-yjs';
+
+type State = Record<string, any>;
+
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve));
+
+const setup = (initial: State) => {
+  const doc1 = new Y.Doc();
+  const doc2 = new Y.Doc();
+  const p1 = proxy(initial);
+  const y1 = doc1.getMap<any>('map');
+  const y2 = doc2.getMap<any>('map');
+  const unbind = bind(p1, y1);
+  const pull = () => Y.applyUpdate(doc1, Y.encodeStateAsUpdate(doc2));
+  const push = () => Y.applyUpdate(doc2, Y.encodeStateAsUpdate(doc1));
+  push();
+  return { doc1, doc2, p1, y1, y2, unbind, pull, push };
+};
+
+describe('an update from another client', () => {
+  it('notifies once and keeps the proxies', async () => {
+    const { doc2, p1, y2, pull } = setup({
+      items: [{ id: 'a' }, { id: 'b' }],
+      n: 0,
+    });
+    const b = p1.items[1];
+    const callback = vi.fn();
+    subscribe(p1, callback);
+    doc2.transact(() => {
+      y2.set('n', 1);
+      const items = y2.get('items');
+      items.insert(0, ['x', 'y']);
+      items.get(3).set('n', 5);
+      items.delete(2);
+    });
+    pull();
+    expect(callback).toHaveBeenCalledTimes(1);
+    expect(p1).toEqual({ items: ['x', 'y', { id: 'b', n: 5 }], n: 1 });
+    expect(p1.items[2]).toBe(b);
+    await flush();
+    expect(callback).toHaveBeenCalledTimes(1);
+  });
+
+  it('is merged with writes that are not sent yet', async () => {
+    const { p1, y1, y2, pull, push } = setup({
+      items: [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
+      n: 0,
+    });
+    y2.get('items').insert(0, ['x']);
+    y2.get('items').delete(2);
+    y2.set('n', 1);
+    p1.items[2].n = 5;
+    p1.items.splice(1, 0, 'y');
+    p1.extra = true;
+    pull();
+    const expected = {
+      items: ['x', { id: 'a' }, 'y', { id: 'c', n: 5 }],
+      n: 1,
+      extra: true,
+    };
+    expect(p1).toEqual(expected);
+    expect(y1.toJSON()).toEqual(expected);
+    push();
+    expect(y2.toJSON()).toEqual(expected);
+  });
+
+  it('keeps an item that was moved but not sent yet', async () => {
+    const { p1, y1, y2, pull } = setup({ items: [{ id: 'a', list: [1] }, 0] });
+    y2.get('items').get(0).get('list').push([2]);
+    p1.items.reverse();
+    pull();
+    expect(p1.items[1].list).toContain(1);
+    expect(y1.toJSON()).toEqual(p1);
+  });
+
+  it('replaces a value that was undefined', () => {
+    const { p1, y2, pull } = setup({ a: undefined });
+    y2.set('a', Y.Array.from([1]));
+    pull();
+    expect(p1).toEqual({ a: [1] });
+    y2.get('a').push([2]);
+    pull();
+    expect(p1).toEqual({ a: [1, 2] });
+  });
+
+  it('sends what a subscriber writes for it', async () => {
+    const { p1, y1, y2, pull } = setup({ n: 0, double: 0 });
+    subscribe(p1, () => {
+      p1.double = p1.n * 2;
+    });
+    y2.set('n', 4);
+    pull();
+    await flush();
+    expect(y1.toJSON()).toEqual({ n: 4, double: 8 });
+  });
+
+  it('loses to an earlier write to the same key', async () => {
+    const { p1, y1 } = setup({ a: 1, b: 1, c: 1 });
+    p1.a = 2;
+    delete p1.b;
+    y1.doc!.transact(() => {
+      y1.set('a', 3);
+      y1.set('b', 3);
+      y1.set('c', 3);
+    });
+    await flush();
+    expect(p1).toEqual({ a: 2, c: 3 });
+    expect(y1.toJSON()).toEqual(p1);
+  });
+
+  it('loses to a write of a subscriber that has seen it', () => {
+    const { p1, y1 } = setup({ n: 0 });
+    y1.observe(() => {
+      if (y1.get('n') > 10) {
+        y1.set('n', 10);
+      }
+    });
+    let isDone = false;
+    subscribe(p1, () => {
+      if (p1.n === 10 && !isDone) {
+        isDone = true;
+        p1.n = 9;
+      }
+    });
+    y1.set('n', 50);
+    expect(p1).toEqual({ n: 9 });
+    expect(y1.toJSON()).toEqual(p1);
+  });
+
+  it('wins over an edit in an object that it replaces or deletes', async () => {
+    const { p1, y1, y2, pull } = setup({ user: { name: 'a', n: 0 }, item: {} });
+    y2.set('user', new Y.Map([['name', 'b']]));
+    y2.delete('item');
+    p1.user.n = 1;
+    p1.item.n = 1;
+    pull();
+    await flush();
+    expect(p1).toEqual({ user: { name: 'b' } });
+    expect(y1.toJSON()).toEqual({ user: { name: 'b' } });
+  });
+});
+
+describe('bind', () => {
+  it('sends the writes that are not sent yet when it is unbound', async () => {
+    const { p1, y1, unbind } = setup({ n: 0 });
+    p1.n = 1;
+    unbind();
+    expect(y1.get('n')).toBe(1);
+    p1.n = 2;
+    await flush();
+    unbind();
+    expect(y1.get('n')).toBe(1);
+  });
+
+  it('keeps the state when its shared type is deleted', async () => {
+    const doc = new Y.Doc();
+    const y = doc.getMap<any>('map');
+    y.set('list', Y.Array.from(['a']));
+    const p = proxy<any>([]);
+    const unbind = bind(p, y.get('list'));
+    y.delete('list');
+    p.push('b', 'c');
+    p.unshift('d');
+    unbind();
+    expect(p).toEqual(['d', 'a', 'b', 'c']);
+    expect(y.toJSON()).toEqual({});
+  });
+
+  it('can be called in a transaction', () => {
+    const doc = new Y.Doc();
+    const y = doc.getMap<any>('map');
+    const p = proxy<State>({ list: [] });
+    doc.transact(() => {
+      bind(p, y);
+      y.get('list').push([1]);
+      y.set('n', 1);
+    });
+    expect(p).toEqual({ list: [1], n: 1 });
+    const p2 = proxy<State>({ draft: 1, n: 1 });
+    doc.transact(() => {
+      bind(p2, doc.getMap<any>('map2'));
+      doc.getMap('map2').delete('draft');
+    });
+    expect(p2).toEqual({ n: 1 });
+  });
+
+  it('sends the writes after it in an observer', async () => {
+    const y = new Y.Doc().getMap<any>('map');
+    const p = proxy<State>({});
+    const observer = () => {
+      y.unobserve(observer);
+      bind(p, y);
+      ++p.n;
+    };
+    y.observe(observer);
+    y.set('n', 1);
+    await flush();
+    expect(p).toEqual({ n: 2 });
+    expect(y.toJSON()).toEqual(p);
+  });
+
+  it('gets what a beforeTransaction listener writes', async () => {
+    const doc = new Y.Doc();
+    const y = doc.getMap<any>('map');
+    const p = proxy<State>({ n: 0, list: ['a'] });
+    bind(p, y);
+    doc.once('beforeTransaction', () => {
+      y.set('seen', true);
+      y.get('list').insert(0, ['x']);
+    });
+    p.n = 1;
+    p.list.push('b');
+    await flush();
+    expect(p).toEqual({ n: 1, seen: true, list: ['x', 'a', 'b'] });
+    expect(y.toJSON()).toEqual(p);
+  });
+
+  it('sends once what a beforeTransaction listener writes to the state', async () => {
+    const doc = new Y.Doc();
+    const y = doc.getArray<string>('arr');
+    const p = proxy(['a']);
+    bind(p, y);
+    doc.once('beforeTransaction', () => p.push('c'));
+    p.push('b');
+    await flush();
+    expect(p).toEqual(['a', 'b', 'c']);
+    expect(y.toJSON()).toEqual(p);
+  });
+
+  it('adds nothing when an array is bound again', () => {
+    const y = new Y.Doc().getArray<any>('arr');
+    const p = proxy<any>([1, undefined, new Uint8Array([1]), { id: 1 }]);
+    bind(p, y)();
+    bind(p, y)();
+    expect(y).toHaveLength(4);
+    bind(proxy<any>([1, null]), y)();
+    expect(y).toHaveLength(4);
+  });
+
+  it('adds the undefined items at the end of an array', () => {
+    const y = new Y.Doc().getArray<any>('arr');
+    y.push([1]);
+    const p = proxy<any>([undefined]);
+    bind(p, y);
+    expect(p).toEqual([1, undefined]);
+    expect(y.toJSON()).toEqual([1, null]);
+  });
+
+  it('gets the null items at the end of a Y.Array', () => {
+    const y = new Y.Doc().getArray<any>('arr');
+    y.push([1, null]);
+    const p = proxy<any>([1]);
+    bind(p, y);
+    expect(p).toEqual([1, null]);
+  });
+
+  it('puts the items of the Y.Array first', () => {
+    const y = new Y.Doc().getArray<string>('arr');
+    y.push(['a', 'x']);
+    const p = proxy(['a', 'b']);
+    bind(p, y);
+    expect(p).toEqual(['a', 'x', 'b']);
+    expect(y.toJSON()).toEqual(p);
+  });
+
+  it('gets what an observer writes for its first transaction', () => {
+    const y = new Y.Doc().getMap<any>('map');
+    y.observe(() => {
+      if (!y.has('seen')) {
+        y.set('seen', true);
+      }
+    });
+    const p = proxy<State>({ n: 1 });
+    bind(p, y);
+    expect(p).toEqual({ n: 1, seen: true });
+  });
+});
+
+it('works with Y.UndoManager', async () => {
+  const doc = new Y.Doc();
+  const y = doc.getArray<string>('arr');
+  const p = proxy(['a', 'b']);
+  const transactionOrigin = {};
+  bind(p, y, { transactionOrigin });
+  const undoManager = new Y.UndoManager(y, {
+    trackedOrigins: new Set([transactionOrigin]),
+    captureTimeout: 0,
+  });
+  p.unshift('x');
+  await flush();
+  p.splice(1, 1);
+  await flush();
+  undoManager.undo();
+  expect(p).toEqual(['x', 'a', 'b']);
+  undoManager.undo();
+  expect(p).toEqual(['a', 'b']);
+  undoManager.redo();
+  expect(p).toEqual(['x', 'a', 'b']);
+});

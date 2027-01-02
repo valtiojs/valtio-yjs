@@ -15,7 +15,7 @@ import dirt from './assets/dirt.jpg';
 
 const ydoc = new Y.Doc();
 new WebrtcProvider('minecraft-valtio-yjs-demo-2', ydoc);
-const ymap = ydoc.getMap('map');
+const yarray = ydoc.getArray<[number, number, number]>('cubes');
 
 // This is a super naive implementation and wouldn't allow for more than a few thousand boxes.
 // In order to make this scale this has to be one instanced mesh, then it could easily be
@@ -37,7 +37,7 @@ const useCubes = () => {
   return slice || [];
 };
 
-bind(cubeStore, ymap);
+bind(cubeStore.cubes, yarray);
 
 export const Cubes = () => {
   const cubes = useCubes();

@@ -84,8 +84,11 @@ importers:
         specifier: ^8.51.0
         version: 8.51.0(eslint@9.39.2)(typescript@5.9.3)
       valtio:
-        specifier: ^2.3.0
-        version: 2.3.0(@types/react@19.2.7)(react@19.2.3)
+        specifier: ^3.0.0-alpha.0
+        version: 3.0.0-alpha.0(@types/react@19.2.7)(react@19.2.3)
+      valtio-reactive:
+        specifier: ^0.3.0
+        version: 0.3.0(valtio@3.0.0-alpha.0(@types/react@19.2.7)(react@19.2.3))
       valtio-yjs:
         specifier: 'link:'
         version: 'link:'
@@ -1852,9 +1855,6 @@ packages:
   prop-types@15.8.1:
     resolution: {integrity: sha512-oj87CgZICdulUohogVAR7AjlC0327U4el4L6eAvOqCeudMDVU0NThNaV+b9Df4dXgSP1gXMTnPdhfe/2qDH5cg==}
 
-  proxy-compare@3.0.1:
-    resolution: {integrity: sha512-V9plBAt3qjMlS1+nC8771KNf6oJ12gExvaxnNzN/9yVRLdTv/lc+oJlnSzrdYDAvBfTStPCoiaCOTmTs0adv7Q==}
-
   punycode@2.3.1:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
@@ -2212,9 +2212,14 @@ packages:
     resolution: {integrity: sha512-6Z7Ma2aVEWisaL6TvBCy7P8rm2LQoPv6dJ7ecIaIixHcwfbJ0x7mWdbcwlIM5IGQxPZSFYeqRCqlOOeKoJYMkw==}
     engines: {node: '>= 4'}
 
-  valtio@2.3.0:
-    resolution: {integrity: sha512-1MfKNcmOIdBSatiJsYgw420n6jnD+jeoI0V+RkOQbCB0ElLh6GKUfPr0hc9uq/KBGeghivDEarRsKFFdSQQnKw==}
-    engines: {node: '>=12.20.0'}
+  valtio-reactive@0.3.0:
+    resolution: {integrity: sha512-6thQp/g5O1irYE/9ISNXfDe+2IwIZ2atimb5vlvj2mt+iOvhQ0zko5Lvw+roXiccriYCsNQjN8NCrYyLRHZABg==}
+    peerDependencies:
+      valtio: ^3.0.0-alpha.0
+
+  valtio@3.0.0-alpha.0:
+    resolution: {integrity: sha512-rgdbr+BhXkQ3qq+1J4h3pKEN4uNrmGKQnvCOuSVAOds++QJ1s9NUsxPBSQ4w21+KYHHIWE5B4ZfoCfMh7iIJmg==}
+    engines: {node: '>=22.12.0'}
     peerDependencies:
       '@types/react': '>=18.0.0'
       react: '>=18.0.0'
@@ -4276,8 +4281,6 @@ snapshots:
       object-assign: 4.1.1
       react-is: 16.13.1
 
-  proxy-compare@3.0.1: {}
-
   punycode@2.3.1: {}
 
   queue-microtask@1.2.3: {}
@@ -4741,9 +4744,11 @@ snapshots:
 
   utility-types@3.11.0: {}
 
-  valtio@2.3.0(@types/react@19.2.7)(react@19.2.3):
+  valtio-reactive@0.3.0(valtio@3.0.0-alpha.0(@types/react@19.2.7)(react@19.2.3)):
     dependencies:
-      proxy-compare: 3.0.1
+      valtio: 3.0.0-alpha.0(@types/react@19.2.7)(react@19.2.3)
+
+  valtio@3.0.0-alpha.0(@types/react@19.2.7)(react@19.2.3):
     optionalDependencies:
       '@types/react': 19.2.7
       react: 19.2.3
