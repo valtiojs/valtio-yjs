@@ -85,7 +85,7 @@ Bind a state once. Two bindings of the same state can answer each other's change
 
 ### When changes are sent
 
-The writes to the proxy are sent in a microtask, in one Yjs transaction. If an update from another client arrives before that, they are sent first, so if both change the same key, the write to the state stays. To set the origin of the transactions, such as for a `Y.UndoManager`, use the third argument of `bind`:
+The writes to the proxy are sent in a microtask, in one Yjs transaction. If an update from another client arrives before that, they are sent first. If both change the same key, the write to the state stays. If one replaces an object that the other edits, one of the two changes is lost. All clients stay equal. To set the origin of the transactions, such as for a `Y.UndoManager`, use the third argument of `bind`:
 
 ```js
 bind(state, ymap, { transactionOrigin: 'my-app' });
@@ -102,7 +102,7 @@ In a callback of `subscribe` or in an `effect` of valtio-reactive, write to the 
 - Objects become a `Y.Map` and arrays a `Y.Array`. Strings, numbers, booleans, `null` and `Uint8Array` are stored as they are. To change a `Uint8Array`, replace it instead of writing to its bytes.
 - The getters of an object aren't synced. Each client computes its own, with the getters of its own state. An object that comes from Yjs is a plain one without them, such as one that `bind` loads, one that another client assigned to a key, or one that an undo brings back. So have getters in the object that you bind, or outside of it.
 - Other values, such as functions, `ref` objects, a `bigint`, a `Date`, a `Buffer`, a `proxyMap`, a `proxySet` or an instance of another iterable class, aren't synced either, which warns in development. Other clients see `null` in place of such an array item, and no key in an object.
-- A key with the value `undefined` isn't added to the `Y.Map`. In an array, other clients see `null` for `undefined`.
+- A new key with the value `undefined` isn't added to the `Y.Map`. In an array, other clients see `null` for `undefined`.
 - A `Y.Text` in the `Y.Map` or `Y.Array` is a string in the state. Edit it with Yjs, since writing the string in the state replaces the `Y.Text`. The same goes for moving an array item that has one.
 - A plain object or array that other code stored in Yjs becomes a `Y.Map` or a `Y.Array` when you edit it in the state.
 - A subdocument (a `Y.Doc` in the `Y.Map` or `Y.Array`) is `null` in the state, so `bind` can't tell several apart. If an array has one, edit the array with Yjs, not in the state.
