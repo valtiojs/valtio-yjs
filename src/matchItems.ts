@@ -31,13 +31,17 @@ const findIncreasing = (pairs: Pair[]): Pair[] => {
 export const matchItems = (a: unknown[], b: unknown[]): Pair[] => {
   const unchangedStart: Pair[] = [];
   let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) {
+  while (
+    start < a.length &&
+    start < b.length &&
+    Object.is(a[start], b[start])
+  ) {
     unchangedStart.push([start, start]);
     ++start;
   }
   let aEnd = a.length;
   let bEnd = b.length;
-  while (aEnd > start && bEnd > start && a[aEnd - 1] === b[bEnd - 1]) {
+  while (aEnd > start && bEnd > start && Object.is(a[aEnd - 1], b[bEnd - 1])) {
     --aEnd;
     --bEnd;
   }
@@ -54,7 +58,8 @@ export const matchItems = (a: unknown[], b: unknown[]): Pair[] => {
   const candidates: Pair[] = [];
   for (let i = start; i < aEnd; ++i) {
     const j = bIndicesByItem.get(a[i])?.pop();
-    if (j !== undefined) {
+    // A `Map` has the same key for 0 and -0.
+    if (j !== undefined && Object.is(a[i], b[j])) {
       candidates.push([i, j]);
     }
   }

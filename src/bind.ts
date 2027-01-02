@@ -270,7 +270,8 @@ export function bind<T>(
     );
     yItems.forEach((yv, j) => {
       const i = oldIndexByIndex.get(j);
-      if (i === undefined || yv instanceof Y.Text) {
+      const isUnlinked = yv instanceof Y.AbstractType && !nodeByYNode.has(yv);
+      if (i === undefined || isUnlinked) {
         node[j] = toPlain(yv);
         link(yv, node[j]);
       } else if (i !== j) {

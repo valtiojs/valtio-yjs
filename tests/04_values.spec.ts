@@ -65,6 +65,11 @@ describe('values that Yjs can store', () => {
     await Promise.resolve();
     expect(callback).toHaveBeenCalledTimes(1);
     expect(y.get('arr').toArray()).toEqual([NaN, -0]);
+    y.doc!.transact(() => {
+      y.get('arr').delete(1);
+      y.get('arr').insert(1, [0]);
+    });
+    expect(p.arr).toEqual([NaN, 0]);
   });
 
   it('syncs the edits of a Y.Text to its string', () => {
@@ -233,14 +238,19 @@ describe('values that Yjs cannot store', () => {
       {},
       {
         unstable_enhancers: [
-          (buildingBlocks) => ({ ...buildingBlocks, canProxy: () => false }),
+          (buildingBlocks) => ({
+            ...buildingBlocks,
+            canProxy: (_, value) => Array.isArray(value),
+          }),
         ],
       },
     );
     bind(p, y);
     y.set('obj', new Y.Map([['a', 1]]));
+    y.set('arr', Y.Array.from([new Y.Map([['a', 1]])]));
     y.get('obj').set('a', 2);
-    expect(p.obj).toEqual({ a: 2 });
+    y.get('arr').get(0).set('a', 2);
+    expect(p).toEqual({ obj: { a: 2 }, arr: [{ a: 2 }] });
   });
 
   it('replace a function that has their key', async () => {
