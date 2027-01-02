@@ -32,7 +32,7 @@ The version to install depends on your version of Valtio:
 | v3     | 0.8        | `npm install valtio valtio-yjs yjs`       |
 | v2     | 0.7        | `npm install valtio@2 valtio-yjs@0.7 yjs` |
 
-This README is for 0.8. For 0.7, see [its README](https://github.com/valtiojs/valtio-yjs/blob/v0.7.1/README.md). The [change log](./CHANGELOG.md) lists what changed.
+This README is for 0.8. For 0.7, see [its README](https://github.com/valtiojs/valtio-yjs/blob/v0.7.1/README.md).
 
 ## How to use it
 
