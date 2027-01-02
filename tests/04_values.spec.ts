@@ -205,6 +205,25 @@ describe('getters', () => {
     y.delete('double');
     expect(p.double).toBe(6);
   });
+
+  it('of a class stay when the document has their key', () => {
+    class Counter {
+      n = 1;
+      get double(): number {
+        return this.n * 2;
+      }
+    }
+    const y = new Y.Doc().getMap<any>('map');
+    y.set('double', 100);
+    const p = proxy(new Counter());
+    bind(p as unknown as State, y);
+    y.doc!.transact(() => {
+      y.set('double', 200);
+      y.set('n', 2);
+      y.set('constructor', 1);
+    });
+    expect(p).toMatchObject({ n: 2, double: 4, constructor: 1 });
+  });
 });
 
 describe('values that Yjs cannot store', () => {

@@ -19,8 +19,12 @@ export const hasValue = (obj: object, key: string) => {
   return !!desc && 'value' in desc;
 };
 
-export const isGetter = (obj: object, key: string) =>
-  !!Reflect.getOwnPropertyDescriptor(obj, key)?.get;
+// A class has its getters in its prototype.
+export const isGetter = (obj: object, key: string): boolean => {
+  const desc = Reflect.getOwnPropertyDescriptor(obj, key);
+  const proto = Object.getPrototypeOf(obj);
+  return desc ? !!desc.get : !!proto && isGetter(proto, key);
+};
 
 // An object or an array of the state, whose contents are synced.
 export const isNode = (x: unknown): x is AnyObject =>
